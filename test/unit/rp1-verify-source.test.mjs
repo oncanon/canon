@@ -4,7 +4,7 @@
 // (inventory, content ID, checksums) so the plain verify passes, and the test requires that only
 // the rebuild from the given source refuses it. The red controls RV126-RV134 disable each part.
 import assert from 'node:assert/strict';
-import { cp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 import test from 'node:test';
@@ -165,6 +165,18 @@ test('[RV-SRC] a source whose evidence files are not beside it is refused', asyn
   assert.equal(r.ok, false);
   assert.deepEqual(r.errors.map((e) => e.path), ['source'], fmt(r.errors));
   assert.match(r.errors[0].message, /does not load as canon build loads it/);
+});
+
+test('[RV-SRC] a symlinked source is refused, as canon build refuses it', async (t) => {
+  const packet = await build(t);
+  const dir = await tempDir(t, 'canon-rv-src-link');
+  await cp(join(REPO, 'fixtures/report/evidence'), join(dir, 'evidence'), { recursive: true });
+  const link = join(dir, 'source.report.json');
+  await symlink(FIXTURE, link);
+  const r = await verifyPacketWithSource(packet, link);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.errors.map((e) => e.path), ['source'], fmt(r.errors));
+  assert.match(r.errors[0].message, /symbolic links are not followed/);
 });
 
 test('[RV-SRC] a source that is not the packet\'s source is refused by its digest', async (t) => {
