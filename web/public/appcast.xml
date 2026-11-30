@@ -6,6 +6,15 @@
     <description>Canon.app updates.</description>
     <language>en</language>
     <item>
+      <title>Canon 0.2.0</title>
+      <pubDate>Mon, 30 Nov 2026 21:15:33 GMT</pubDate>
+      <sparkle:version>0.2.0</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/oncanon/canon/releases/tag/v0.2.0</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/oncanon/canon/releases/download/v0.2.0/Canon-0.2.0.zip" length="3546204" type="application/octet-stream" sparkle:edSignature="hJRxYri/O6vOqTjCpn7KnkD3bQ8aqBVPh7mfjnZ+3uI3t85xBFQjBKvSfGWhxCfSM7wDms4kVfZjYbq6JWBUAA=="/>
+    </item>
+    <item>
       <title>Canon 0.1.3</title>
       <pubDate>Mon, 30 Nov 2026 03:13:54 GMT</pubDate>
       <sparkle:version>0.1.3</sparkle:version>
