@@ -3,6 +3,7 @@
 
 import { anchor } from './anchors.mjs';
 import { relaxEscapes } from './relax.mjs';
+import { renderTreeAscii } from './tree-ascii.mjs';
 
 // Block anchors (docs/decisions/phase1-contract.md D10): a heading that introduces
 // an addressable block is followed directly by the link reference definition
@@ -35,7 +36,7 @@ const SEVERITY = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'L
 const CONFIDENCE = { proven: 'Proven', recommended: 'Recommended', defect: 'Defect', open: 'Open' };
 const VERIFICATION = { code: 'Code check', judgment: 'Judgment', review: 'Human review', 'needs-review': 'Needs review' };
 const EARS = { ubiquitous: 'Ubiquitous', event: 'Event-driven', state: 'State-driven', unwanted: 'Unwanted behavior', optional: 'Optional feature' };
-const LANGUAGE = { typescript: 'typescript', javascript: 'javascript', json: 'json', shell: 'shell', yaml: 'yaml', text: 'text' };
+const LANGUAGE = { typescript: 'typescript', javascript: 'javascript', json: 'json', shell: 'shell', yaml: 'yaml', text: 'text', pseudocode: '' };
 
 // CommonMark recognizes HTML comments/declarations/tags and angle-bracket
 // autolinks before ordinary inline parsing. Escape the opening angle bracket for
@@ -401,6 +402,7 @@ function blockMarkdown(block, evidence, depth = 3, alternate = false) {
     }
     case 'code': return `${'#'.repeat(depth)} Code: ${heading(block.title)}${anchorDef(anchor.code(block))}\n\n${block.caption ? `${inline(block.caption, evidence)}\n\n` : ''}${fencedCode(block.source, LANGUAGE[block.language])}\n`;
     case 'diff': return `${'#'.repeat(depth)} Diff: ${heading(block.title)}${anchorDef(anchor.code(block))}\n\n${block.caption ? `${inline(block.caption, evidence)}\n\n` : ''}${fencedCode(block.patch, 'diff')}\n`;
+    case 'tree': return `${'#'.repeat(depth)} Tree: ${heading(block.title)}${anchorDef(anchor.tree(block))}\n\n${block.caption ? `${inline(block.caption, evidence)}\n\n` : ''}${fencedCode(renderTreeAscii(block, evidence), '')}\n`;
     case 'table': {
       const headings = block.columns.map((column) => tableText(column.label));
       const divider = block.columns.map((column) => column.numeric ? '---:' : '---');
@@ -434,6 +436,12 @@ function blockMarkdown(block, evidence, depth = 3, alternate = false) {
         const labelById = new Map(block.actors.map((a) => [a.id, a.label]));
         const msgsMd = block.messages.map((m, i) => `${i + 1}. ${emphasize('**', `${prose(labelById.get(m.from) ?? m.from)} -> ${prose(labelById.get(m.to) ?? m.to)}`)}${m.gate ? ' (Gate)' : ''}: ${inlineCode(m.label)}${m.note ? ` — ${prose(m.note)}` : ''}`).join('\n');
         return `${'#'.repeat(depth)} Diagram: ${heading(block.title)}${anchorDef(anchor.diagram(block))}\n\n${capLine}\n\n${msgsMd}\n`;
+      }
+      if (block.kind === 'state') {
+        const labelById = new Map(block.states.map((s) => [s.id, s.label]));
+        const statesMd = block.states.map((s) => emphasize('**', `${prose(s.label)}${s.initial ? ' (initial)' : ''}${s.final ? ' (final)' : ''}`)).join(', ');
+        const rows = block.transitions.map((t) => `| ${tableText(labelById.get(t.from) ?? t.from)} | ${tableText(labelById.get(t.to) ?? t.to)} | ${tableText(t.label)} |`).join('\n');
+        return `${'#'.repeat(depth)} Diagram: ${heading(block.title)}${anchorDef(anchor.diagram(block))}\n\n${capLine}\n\nStates: ${statesMd}\n\n| From | To | Label |\n| --- | --- | --- |\n${rows}\n`;
       }
       const steps = block.steps.map((step, i) => `${i + 1}. ${emphasize('**', prose(step.label))}${step.gate ? ' (Gate)' : ''} — ${prose(step.detail)}`).join('\n');
       return `${'#'.repeat(depth)} Diagram: ${heading(block.title)}${anchorDef(anchor.diagram(block))}\n\n${capLine}\n\n${steps}\n`;

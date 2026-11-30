@@ -290,6 +290,141 @@ ${edgePillsSvg.join('\n')}
   return `${svg}\n${groupsHtml}`;
 }
 
+// Clip a ray from a box's center toward (dx, dy) at the box boundary, so an edge
+// between two state boxes stops at the rectangle edge regardless of which pair of
+// states it connects (a state diagram's transitions are not limited to neighbors).
+function boxExitPoint(box, dx, dy) {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+  const hw = box.w / 2;
+  const hh = box.h / 2;
+  const scaleX = dx !== 0 ? hw / Math.abs(dx) : Infinity;
+  const scaleY = dy !== 0 ? hh / Math.abs(dy) : Infinity;
+  const scale = Math.min(scaleX, scaleY);
+  return { x: cx + dx * scale, y: cy + dy * scale };
+}
+
+export function renderStateDiagram(block) {
+  const states = block.states;
+  const n = states.length;
+  const cols = n <= 5 ? n : Math.ceil(n / Math.ceil(n / 4));
+  const rows = Math.ceil(n / cols);
+  const nodeW = 176;
+  const nodeH = 60;
+  const gapX = 70;
+  const gapY = 64;
+  const padX = 48;
+  const padY = 40;
+  const width = padX * 2 + cols * nodeW + (cols - 1) * gapX;
+  const height = padY * 2 + rows * nodeH + (rows - 1) * gapY;
+
+  const coords = states.map((_, i) => {
+    const row = Math.floor(i / cols);
+    const colInRow = i % cols;
+    const col = row % 2 === 0 ? colInRow : cols - 1 - colInRow;
+    return { x: padX + col * (nodeW + gapX), y: padY + row * (nodeH + gapY) };
+  });
+  const boxById = new Map(states.map((s, i) => [s.id, { ...coords[i], w: nodeW, h: nodeH }]));
+  const labelById = new Map(states.map((s) => [s.id, s.label]));
+
+  const nodesSvg = states.map((s, i) => {
+    const { x, y } = coords[i];
+    const lines = wrapSvgPx(s.label, nodeW - 24, 2, 12);
+    const textStartY = lines.length === 1 ? y + nodeH / 2 + 5 : y + nodeH / 2 - 2;
+    const finalBadge = s.final
+      ? `<rect class="svg-node__pill" x="${x + nodeW - 42}" y="${y + 10}" width="32" height="16" rx="4" />
+  <text class="svg-node__num" x="${x + nodeW - 26}" y="${y + 21}" text-anchor="middle">FIN</text>`
+      : '';
+    return `<g class="svg-node">
+  <rect class="svg-node__box" x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="${s.final ? 28 : 7}" />
+  <rect class="svg-node__accent" x="${x}" y="${y}" width="${nodeW}" height="4" rx="2" />
+  ${finalBadge}
+  ${lines.map((ln, li) => `<text class="svg-node__title" x="${x + nodeW / 2}" y="${textStartY + li * 15}" text-anchor="middle">${escapeHtml(ln)}</text>`).join('\n  ')}
+</g>`;
+  });
+
+  const initial = states.find((s) => s.initial);
+  const initBox = boxById.get(initial.id);
+  const initX = initBox.x + initBox.w / 2;
+  const initMarker = `<circle class="svg-msg__origin" cx="${initX}" cy="${initBox.y - 28}" r="4" />
+<line class="svg-edge" x1="${initX}" y1="${initBox.y - 24}" x2="${initX}" y2="${initBox.y - 3}" />
+<polygon class="svg-arrow" points="${arrowHeadPoints(initX, initBox.y, Math.PI / 2)}" />`;
+
+  const placedPills = [];
+  const edgePathsSvg = [];
+  const edgePillsSvg = [];
+
+  const placePill = (rawX, rawY, text) => {
+    const pw = Math.max(48, estSvgPx(text, 10, { mono: true }) + 16);
+    const clampedX = Math.max(pw / 2 + 8, Math.min(width - pw / 2 - 8, rawX));
+    let py = rawY;
+    while (placedPills.some((prev) => Math.abs(prev.y - py) < 17 && Math.abs(prev.x - clampedX) < (prev.w + pw) / 2 + 6)) {
+      py += 18;
+    }
+    placedPills.push({ x: clampedX, y: py, w: pw });
+    edgePillsSvg.push(`<g class="svg-edge-label-group">
+  <rect class="svg-edge-pill" x="${(clampedX - pw / 2).toFixed(1)}" y="${(py - 11).toFixed(1)}" width="${pw.toFixed(1)}" height="16" rx="4" />
+  <text class="svg-edge-label" x="${clampedX.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle">${escapeHtml(text)}</text>
+</g>`);
+  };
+
+  block.transitions.forEach((t) => {
+    const a = boxById.get(t.from);
+    const b = boxById.get(t.to);
+    const text = clampSvgPx(t.label, 155, 10, { mono: true });
+    if (t.from === t.to) {
+      const topY = a.y;
+      const x1 = a.x + a.w / 2 - 18;
+      const x2 = a.x + a.w / 2 + 18;
+      const loopY = topY - 30;
+      edgePathsSvg.push(`<g class="svg-edge-group">
+  <path class="svg-edge" d="M ${x1} ${topY} C ${x1} ${loopY}, ${x2} ${loopY}, ${x2} ${topY}" fill="none" />
+  <polygon class="svg-arrow" points="${arrowHeadPoints(x2, topY, Math.PI / 2)}" />
+</g>`);
+      placePill((x1 + x2) / 2, loopY + 4, text);
+      return;
+    }
+    const cxA = a.x + a.w / 2;
+    const cyA = a.y + a.h / 2;
+    const cxB = b.x + b.w / 2;
+    const cyB = b.y + b.h / 2;
+    const dx = cxB - cxA;
+    const dy = cyB - cyA;
+    const start = boxExitPoint(a, dx, dy);
+    const end = boxExitPoint(b, -dx, -dy);
+    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    edgePathsSvg.push(`<g class="svg-edge-group">
+  <line class="svg-edge" x1="${start.x.toFixed(1)}" y1="${start.y.toFixed(1)}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" />
+  <polygon class="svg-arrow" points="${arrowHeadPoints(end.x, end.y, angle)}" />
+</g>`);
+    placePill((start.x + end.x) / 2, (start.y + end.y) / 2 - 6, text);
+  });
+
+  const svg = `<div class="diagram-canvas">
+<svg class="svg-graphic svg-graphic--state" viewBox="0 0 ${width} ${height}" aria-hidden="true" focusable="false">
+${edgePathsSvg.join('\n')}
+${edgePillsSvg.join('\n')}
+${nodesSvg.join('\n')}
+${initMarker}
+</svg>
+</div>`;
+
+  const ledger = `<div class="topo-ledger">
+  <div class="topo-ledger__groups">
+    <div class="topo-group-card">
+      <p class="field-label">States</p>
+      <ul>${states.map((s) => `<li><strong>${escapeHtml(s.label)}</strong>${s.initial ? ' <span class="muted">— initial</span>' : ''}${s.final ? ' <span class="muted">— final</span>' : ''}</li>`).join('')}</ul>
+    </div>
+  </div>
+  <ol class="topo-ledger__edges">
+    ${block.transitions.map((t) => `<li><code>${escapeHtml(labelById.get(t.from) ?? t.from)}</code> → <code>${escapeHtml(labelById.get(t.to) ?? t.to)}</code> — <span>${escapeHtml(t.label)}</span></li>`).join('\n    ')}
+  </ol>
+</div>`;
+
+  return `${svg}\n${ledger}`;
+}
+
 export function renderSequenceDiagram(block) {
   const actors = block.actors;
   const messages = block.messages;

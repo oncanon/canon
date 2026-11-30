@@ -39,7 +39,9 @@ export const MESSAGE_KINDS = ['sync', 'async', 'reply', 'self'];
 export const COMPARISON_TONES = ['legacy', 'proposed', 'neutral'];
 export const STATUSES = ['draft', 'proposed', 'final'];
 export const LEVELS = ['low', 'medium', 'high'];
-export const CODE_LANGUAGES = ['typescript', 'javascript', 'json', 'shell', 'yaml', 'text'];
+export const CODE_LANGUAGES = ['typescript', 'javascript', 'json', 'shell', 'yaml', 'text', 'pseudocode'];
+export const TREE_KINDS = ['file', 'call', 'component'];
+export const TREE_NODE_CHANGES = ['added', 'removed', 'changed'];
 
 export class Context {
   constructor(schema = REPORT_SCHEMA) {
@@ -273,6 +275,27 @@ function checkComparisonSide(ctx, path, side) {
   }
 }
 
+function checkTreeNode(ctx, path, node, depth, countState) {
+  countState.n += 1;
+  if (countState.n > LIMITS.treeNodes) {
+    ctx.error(path, 'limit', `exceeds ${LIMITS.treeNodes} total tree nodes`);
+    return;
+  }
+  if (!checkObject(ctx, path, node, ['label'], ['note', 'change', 'children'])) return;
+  checkString(ctx, `${path}/label`, node.label, { max: 120 });
+  if (Object.hasOwn(node, 'note')) checkInline(ctx, `${path}/note`, node.note);
+  if (Object.hasOwn(node, 'change')) checkEnum(ctx, `${path}/change`, node.change, TREE_NODE_CHANGES);
+  if (Object.hasOwn(node, 'children')) {
+    if (depth >= LIMITS.treeDepth) {
+      ctx.error(`${path}/children`, 'limit', `tree nesting exceeds depth ${LIMITS.treeDepth}`);
+      return;
+    }
+    if (checkArray(ctx, `${path}/children`, node.children, { min: 1, max: LIMITS.treeChildren })) {
+      node.children.forEach((child, i) => checkTreeNode(ctx, `${path}/children/${i}`, child, depth + 1, countState));
+    }
+  }
+}
+
 export function checkBlock(ctx, path, block, { detail = false } = {}) {
   ctx.blocks += 1;
   if (!isPlainObject(block)) {
@@ -456,7 +479,7 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
     case 'diagram': {
       checkId(ctx, `${path}/id`, block.id);
       checkString(ctx, `${path}/title`, block.title, { max: 200 });
-      checkEnum(ctx, `${path}/kind`, block.kind, ['flow', 'topology', 'sequence']);
+      checkEnum(ctx, `${path}/kind`, block.kind, ['flow', 'topology', 'sequence', 'state']);
       checkInline(ctx, `${path}/caption`, block.caption);
       if (Object.hasOwn(block, 'evidence')) checkEvidenceRefs(ctx, `${path}/evidence`, block.evidence, block.id);
       if (block.kind === 'topology') {
@@ -546,6 +569,43 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
             }
           }
         }
+      } else if (block.kind === 'state') {
+        checkObject(ctx, path, block, ['type', 'id', 'title', 'kind', 'states', 'transitions', 'caption'], ['evidence']);
+        const stateIds = new Set();
+        let initialCount = 0;
+        if (checkArray(ctx, `${path}/states`, block.states, { min: 1, max: LIMITS.diagramNodes })) {
+          block.states.forEach((state, si) => {
+            const sp = `${path}/states/${si}`;
+            if (!checkObject(ctx, sp, state, ['id', 'label'], ['initial', 'final'])) return;
+            if (checkString(ctx, `${sp}/id`, state.id, { pattern: ID_PATTERN, max: 64 })) {
+              if (stateIds.has(state.id)) ctx.error(`${sp}/id`, 'duplicate-id', `state id "${state.id}" repeated`);
+              stateIds.add(state.id);
+            }
+            checkString(ctx, `${sp}/label`, state.label, { max: 80 });
+            // Additive (render-policy-2.md R4 convention): optional, `true` only; leave it out instead of false.
+            if (Object.hasOwn(state, 'initial')) {
+              if (state.initial !== true) ctx.error(`${sp}/initial`, 'type', 'expected true (omit the member instead of false)');
+              else initialCount += 1;
+            }
+            if (Object.hasOwn(state, 'final') && state.final !== true) {
+              ctx.error(`${sp}/final`, 'type', 'expected true (omit the member instead of false)');
+            }
+          });
+        }
+        if (initialCount !== 1) ctx.error(`${path}/states`, 'consistency', 'a state diagram needs exactly one initial state');
+        if (checkArray(ctx, `${path}/transitions`, block.transitions, { min: 1, max: 48 })) {
+          block.transitions.forEach((t, ti) => {
+            const tp = `${path}/transitions/${ti}`;
+            if (!checkObject(ctx, tp, t, ['from', 'to', 'label'])) return;
+            if (checkString(ctx, `${tp}/from`, t.from, { pattern: ID_PATTERN, max: 64 }) && !stateIds.has(t.from)) {
+              ctx.error(`${tp}/from`, 'unknown-ref', `unknown state "${t.from}"`);
+            }
+            if (checkString(ctx, `${tp}/to`, t.to, { pattern: ID_PATTERN, max: 64 }) && !stateIds.has(t.to)) {
+              ctx.error(`${tp}/to`, 'unknown-ref', `unknown state "${t.to}"`);
+            }
+            checkString(ctx, `${tp}/label`, t.label, { max: 120 });
+          });
+        }
       } else {
         checkObject(ctx, path, block, ['type', 'id', 'title', 'kind', 'steps', 'caption'], ['evidence']);
         if (checkArray(ctx, `${path}/steps`, block.steps, { min: 2, max: LIMITS.diagramNodes })) {
@@ -558,6 +618,15 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
           });
         }
       }
+      return;
+    }
+    case 'tree': {
+      checkObject(ctx, path, block, ['type', 'id', 'title', 'kind', 'root'], ['caption']);
+      checkId(ctx, `${path}/id`, block.id);
+      checkString(ctx, `${path}/title`, block.title, { max: 200 });
+      checkEnum(ctx, `${path}/kind`, block.kind, TREE_KINDS);
+      if (Object.hasOwn(block, 'caption')) checkInline(ctx, `${path}/caption`, block.caption);
+      checkTreeNode(ctx, `${path}/root`, block.root, 1, { n: 0 });
       return;
     }
     case 'comparison':
@@ -708,6 +777,8 @@ export function blockHtmlIds(block, { recurse = true } = {}) {
       return [`chart-${block.id}`, `chart-${block.id}-t`, `chart-${block.id}-cap`, `cap-chart-${block.id}`, `chart-${block.id}-ev`];
     case 'diagram':
       return [`diagram-${block.id}`, `diagram-${block.id}-t`, `diagram-${block.id}-ev`];
+    case 'tree':
+      return [`tree-${block.id}`, `tree-${block.id}-t`];
     case 'comparison':
       return [`cmp-${block.id}`, `cmp-${block.id}-t`, `cmp-${block.id}-ev`, `cmp-${block.id}-left-code`, `cmp-${block.id}-right-code`];
     case 'requirement':

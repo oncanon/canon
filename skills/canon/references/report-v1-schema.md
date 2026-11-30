@@ -233,7 +233,7 @@ At least **one** evidence item is required in every report:
   }
   ```
 - **`risk`**: `{ "type": "risk", "id": "risk-1", "title": string, "likelihood": "low|medium|high", "impact": "low|medium|high", "mitigation": Inline }` (consecutive `risk` blocks automatically render in a dense 2-up risk matrix).
-- **`code`**: `{ "type": "code", "id": "code-1", "title": string, "language": "typescript|javascript|json|shell|yaml|text", "source": "multiline\ncode", "highlight"?: [[1, 2]], "caption"?: Inline }` (note: use `"text"` or `"typescript"`/`"javascript"` if a language is not in the 6-value enum).
+- **`code`**: `{ "type": "code", "id": "code-1", "title": string, "language": "typescript|javascript|json|shell|yaml|text|pseudocode", "source": "multiline\ncode", "highlight"?: [[1, 2]], "caption"?: Inline }` (note: use `"text"` or `"typescript"`/`"javascript"` if a language is not in the 7-value enum; `"pseudocode"` renders as plain monospace with no syntax colors, for outlines and algorithm sketches that are not real source).
 - **`diff`**: `{ "type": "diff", "id": "diff-1", "title": string, "language": "typescript|javascript|json|shell|yaml|text", "patch": "--- a/x\n+++ b/x\n...", "caption"?: Inline }`
 - **`table`**:
   ```json
@@ -346,3 +346,45 @@ At least **one** evidence item is required in every report:
        "evidence": ["ev-check"]
      }
      ```
+  4. **State machine (`kind: "state"`):**
+     ```json
+     {
+       "type": "diagram",
+       "id": "dg-state",
+       "title": "Job Lifecycle",
+       "kind": "state",
+       "states": [
+         { "id": "s-idle", "label": "Idle", "initial": true },
+         { "id": "s-running", "label": "Running" },
+         { "id": "s-done", "label": "Done", "final": true }
+       ],
+       "transitions": [
+         { "from": "s-idle", "to": "s-running", "label": "start" },
+         { "from": "s-running", "to": "s-done", "label": "finish" }
+       ],
+       "caption": "Exactly one state has initial: true; final is optional and can mark zero or more states."
+     }
+     ```
+     - `initial` and `final` are optional and, when present, must be `true` (omit the member instead of writing `false`).
+     - Exactly one state must set `initial: true`. Every transition's `from`/`to` must reference a declared state id.
+- **`tree`** (ASCII structural view, rendered inside a fenced code block in both HTML and Markdown so the two artifacts are byte-identical):
+  ```json
+  {
+    "type": "tree",
+    "id": "tr-1",
+    "title": "Module Layout",
+    "kind": "file",
+    "caption": "Entry point and its two call targets.",
+    "root": {
+      "label": "src/",
+      "children": [
+        { "label": "index.mjs", "note": "entry point", "change": "added" },
+        { "label": "lib/", "children": [{ "label": "util.mjs", "change": "removed" }] }
+      ]
+    }
+  }
+  ```
+  - `kind`: `"file"` (shallow file tree with a short note per row on what each file owns), `"call"` (runtime call order), or `"component"` (UI structure, with state/module boundaries in notes).
+  - Each `Node` is `{ "label": string, "note"?: Inline, "change"?: "added"|"removed"|"changed", "children"?: Node[] }`. `change` marks a row as a diff-shaped addition, removal, or edit (rendered with a `+`/`-`/`~` gutter glyph).
+  - Limits: depth 6, at most 16 children per node, at most 200 nodes total in one tree.
+  - A `note`'s citations are flattened to plain text (`[label]`) in the rendered tree, rather than becoming clickable evidence links, so the HTML and Markdown renderings stay byte-identical.

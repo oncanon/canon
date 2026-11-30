@@ -11,6 +11,7 @@ export const anchor = {
   table: (block) => `tbl-${block.id}`,
   chart: (block) => `chart-${block.id}`,
   diagram: (block) => `diagram-${block.id}`,
+  tree: (block) => `tree-${block.id}`,
   comparison: (block) => `cmp-${block.id}`,
   requirement: (block) => `req-${block.id}`,
   code: (block) => `code-${block.id}`,

@@ -15,7 +15,8 @@ import { renderEvidencePreview } from './evidence-preview.mjs';
 import { classifyDiffLine, highlightLines } from './highlight.mjs';
 import { inline, RenderContext } from './html.mjs';
 import { renderBarChartBody, renderComparisonChartBody, renderQuantilesChartBody } from './svg-chart.mjs';
-import { renderFlowDiagram, renderSequenceDiagram, renderTopologyDiagram } from './svg-diagram.mjs';
+import { renderFlowDiagram, renderSequenceDiagram, renderStateDiagram, renderTopologyDiagram } from './svg-diagram.mjs';
+import { renderTreeAscii } from './tree-ascii.mjs';
 
 const SEVERITY_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
 // Severity is a shape: pips out of four (BRIEF §3). Info has none.
@@ -31,7 +32,7 @@ const CONFIDENCE = {
 };
 const VERIFICATION_LABEL = { code: 'Code check', judgment: 'Judgment', review: 'Human review', 'needs-review': 'Needs review' };
 const EARS_LABEL = { ubiquitous: 'Ubiquitous', event: 'Event-driven', state: 'State-driven', unwanted: 'Unwanted behavior', optional: 'Optional feature' };
-const LANGUAGE_LABEL = { typescript: 'TypeScript', javascript: 'JavaScript', json: 'JSON', shell: 'Shell', yaml: 'YAML', text: 'Text' };
+const LANGUAGE_LABEL = { typescript: 'TypeScript', javascript: 'JavaScript', json: 'JSON', shell: 'Shell', yaml: 'YAML', text: 'Text', pseudocode: 'Pseudocode' };
 const STATUS_LABEL = { draft: 'Draft', proposed: 'Proposed', final: 'Final' };
 
 // The same normative-keyword set policy/1 marks (html.mjs), plus the EARS keywords,
@@ -459,7 +460,9 @@ ${frame}<div class="plate__ledger">${ledger}</div>
       ? renderTopologyDiagram(block)
       : block.kind === 'sequence'
         ? renderSequenceDiagram(block)
-        : renderFlowDiagram(block);
+        : block.kind === 'state'
+          ? renderStateDiagram(block)
+          : renderFlowDiagram(block);
     const { canvas, ledger } = splitCanvas(body);
     const claim = `Plate ${n}: ${block.title}. ${plainText(this.ctx, block.caption)}`;
     const caption = withEvidence(this.ctx, block.caption, block.evidence, from);
@@ -468,6 +471,17 @@ ${frame}<div class="plate__ledger">${ledger}</div>
 <figcaption class="plate__caption"><span class="plate__text"><strong id="${escapeAttr(figId)}-t">Plate ${n}.</strong> <span class="plate__title">${escapeHtml(block.title)}.</span> ${caption}</span><a class="plate__ref" href="#${escapeAttr(figId)}">#${escapeHtml(figId)}</a></figcaption>
 </figure>
 <div class="plate__ledger">${ledger}</div>`;
+  }
+
+  tree(block, from) {
+    const figId = ANCHOR.tree(block);
+    const titleId = `${figId}-t`;
+    const captionHtml = block.caption ? ` ${inlineV2(this.ctx, block.caption, from)}` : '';
+    const body = escapeHtml(renderTreeAscii(block, this.ctx.evidence));
+    return `<figure class="figure tree tree--${escapeAttr(block.kind)}" id="${escapeAttr(figId)}" aria-labelledby="${escapeAttr(titleId)}">
+<div class="code__scroll" tabindex="0" role="region" aria-labelledby="${escapeAttr(titleId)}"><pre><code>${body}</code></pre></div>
+<figcaption class="code__caption"><strong id="${escapeAttr(titleId)}">${escapeHtml(block.title)}.</strong>${captionHtml}</figcaption>
+</figure>`;
   }
 
   figures(items, from) {
@@ -502,6 +516,7 @@ ${frame}<div class="plate__ledger">${ledger}</div>
       case 'table': return this.table(block, from);
       case 'chart': return this.chart(block);
       case 'diagram': return this.diagram(block);
+      case 'tree': return this.tree(block, from);
       case 'metrics': return this.figures(block.items, from);
       default: throw new Error(`unreachable: validated block type ${block.type}`);
     }

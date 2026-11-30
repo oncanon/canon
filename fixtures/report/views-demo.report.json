@@ -1,0 +1,82 @@
+{
+  "schema": "report/v1",
+  "id": "report-views-demo",
+  "title": "Report views demo: tree, state diagram, pseudocode",
+  "metadata": {
+    "status": "draft",
+    "classification": "Fixture — representative content",
+    "reviewDate": "2026-11-30",
+    "authors": ["Canon Core"],
+    "reviewRequest": "Exercise the tree block, diagram kind state, and code language pseudocode"
+  },
+  "summary": {
+    "verdict": { "confidence": "recommended", "text": "Three additive report/v1 views, each shown once with every field exercised." },
+    "paragraphs": [
+      "This fixture is synthetic. It exists to exercise the renderer, not to document a real system."
+    ]
+  },
+  "evidence": [
+    { "id": "ev-note", "title": "Design note", "kind": "unavailable", "reason": "Synthetic fixture; no underlying document exists." }
+  ],
+  "sections": [
+    {
+      "id": "views",
+      "title": "New views",
+      "blocks": [
+        {
+          "type": "tree",
+          "id": "tr-layout",
+          "title": "Module layout",
+          "kind": "file",
+          "caption": "Entry point and its two call targets.",
+          "root": {
+            "label": "src/",
+            "children": [
+              { "label": "index.mjs", "note": "entry point", "change": "added" },
+              {
+                "label": "lib/",
+                "children": [
+                  { "label": "util.mjs", "note": "shared helpers", "change": "changed" },
+                  { "label": "legacy.mjs", "change": "removed" }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "diagram",
+          "id": "dg-lifecycle",
+          "title": "Job lifecycle",
+          "kind": "state",
+          "caption": "Exactly one initial state; one final state.",
+          "states": [
+            { "id": "s-idle", "label": "Idle", "initial": true },
+            { "id": "s-running", "label": "Running" },
+            { "id": "s-retry", "label": "Retrying" },
+            { "id": "s-done", "label": "Done", "final": true }
+          ],
+          "transitions": [
+            { "from": "s-idle", "to": "s-running", "label": "start" },
+            { "from": "s-running", "to": "s-retry", "label": "transient failure" },
+            { "from": "s-retry", "to": "s-running", "label": "retry" },
+            { "from": "s-running", "to": "s-done", "label": "finish" }
+          ]
+        },
+        {
+          "type": "code",
+          "id": "code-outline",
+          "title": "Retry loop outline",
+          "language": "pseudocode",
+          "source": "for each job in queue:\n  attempt = 0\n  while attempt < max_attempts:\n    result = run(job)\n    if result.ok:\n      mark_done(job)\n      break\n    attempt += 1\n  else:\n    mark_failed(job)",
+          "caption": "Plain monospace, no syntax colors."
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "sources": [
+      { "label": "report-views task brief", "reference": "feat/report-views" }
+    ],
+    "notes": "This report is a fixture. It is synthetic and illustrative only."
+  }
+}

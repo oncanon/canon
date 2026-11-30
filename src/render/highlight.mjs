@@ -58,6 +58,7 @@ const LANGUAGES = {
     [null, /[A-Za-z_][\w.-]*/y],
   ],
   text: [],
+  pseudocode: [],
 };
 LANGUAGES.javascript = LANGUAGES.typescript;
 
