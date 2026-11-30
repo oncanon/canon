@@ -34,7 +34,8 @@ Finished work is not held back. On each push to `main`, `release-please.yml` doe
 2. `find-release-pr` runs after `release` (or when there is no release). It finds the open PR by its
    `autorelease: pending` label and waits for GitHub's merge commit of that PR onto `main`'s current
    head. That is not always the pushed commit: `release.yml` pushes the appcast commit to `main`
-   with `GITHUB_TOKEN`, which starts no run.
+   with `GITHUB_TOKEN`, which starts no run. When `main` moves during the wait, it waits for the
+   merge commit onto the new head.
 3. `test-release-pr` runs `test.yml` on that merge commit.
 4. When the tests pass, `merge-release-pr` merges the PR by rebase
    (`.github/scripts/merge-release-pr.sh`). It merges only when `main` is still the tested commit
