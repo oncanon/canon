@@ -11,8 +11,9 @@
 //
 // A render-policy/1 packet carries no source, so verify alone cannot compare its words with
 // anything (render-policy-2.md "Known limits"). `canon verify <packet> --source <report.json>`
-// closes that gap on request: verifyPacketWithSource rebuilds the policy/1 packet from the
-// given source and requires the same byte identity. It reads no rule into verify.mjs, so the
+// closes that gap on request for a packet sealed from the shipped stylesheet and fonts:
+// verifyPacketWithSource rebuilds the policy/1 packet from the given source and those inputs
+// and requires the same byte identity. It reads no rule into verify.mjs, so the
 // frozen policy/1 rules and content IDs stay as they are.
 //
 // This module may import the builder and renderer; verify.mjs must not.
@@ -23,7 +24,7 @@ import { sha256Hex } from '../hash.mjs';
 import { RENDER_POLICY_1, RENDER_POLICY_2 } from '../policy.mjs';
 import { parseReportText, validateReport } from '../report/validate.mjs';
 import { verifySiteBundle } from '../site/verify.mjs';
-import { assemblePacket, fontFacePrefix, policy1ReproductionFonts, reproductionRenderInputs } from './build.mjs';
+import { assemblePacket, fontFacePrefix, policy1ReproductionInputs, reproductionRenderInputs } from './build.mjs';
 import { reissueRelationFindings, verifyPacket } from './verify.mjs';
 
 const finding = (path, message) => ({ code: 'reproduction', path, message });
@@ -124,22 +125,20 @@ async function compareRebuild(packetDir, manifest, rebuilt, source) {
   return { ok: true, errors: [], output: rebuilt.output };
 }
 
-// The renderer inputs a render-policy/1 packet is rebuilt from. Its fonts are the shipped
-// policy/1 fonts (policy1ReproductionFonts): a policy/1 build cannot override them, so a
-// packet that embeds other fonts was not sealed by canon, and a crafted font could show
-// other words than the page's bytes say. Its stylesheet is the packet's own (policy/1
-// allows an override): the packet stylesheet asset is the @font-face lines of those fonts
-// (fontFacePrefix) followed by the stylesheet bytes, so it must start with exactly them.
+// The renderer inputs a render-policy/1 packet is rebuilt from: the shipped ones
+// (policy1ReproductionInputs), never the packet's own. A stylesheet can add text through
+// `content` and a font can show other glyphs than the page's characters, so a packet whose
+// stylesheet asset (the @font-face lines, fontFacePrefix, then the stylesheet) is not the
+// shipped one cannot be vouched for by its source, and is refused with that reason.
 async function policy1RenderInputs(packetDir, manifest) {
   const css = (Array.isArray(manifest.files) ? manifest.files : []).filter((f) => typeof f?.path === 'string' && /^assets\/[0-9a-f]{64}\.css$/.test(f.path));
   if (css.length !== 1) return { error: { path: 'manifest.json#/files', message: `expected one stylesheet asset, found ${css.length}` } };
   const bytes = await readFile(join(packetDir, css[0].path));
-  const fontAssets = policy1ReproductionFonts();
-  const prefix = fontFacePrefix(fontAssets);
-  if (!bytes.subarray(0, prefix.length).equals(prefix)) {
-    return { error: { path: css[0].path, message: `the stylesheet does not start with the @font-face lines of the fonts canon embeds in every ${RENDER_POLICY_1} packet, so the packet carries other fonts` } };
+  const shipped = policy1ReproductionInputs();
+  if (!bytes.equals(Buffer.concat([fontFacePrefix(shipped.fontAssets), shipped.stylesheetBytes]))) {
+    return { error: { path: css[0].path, message: `the stylesheet and fonts are not the ones canon ships for ${RENDER_POLICY_1}; a stylesheet can add words and a font can change glyphs, so the source cannot vouch for this page` } };
   }
-  return { stylesheetBytes: bytes.subarray(prefix.length), fontAssets };
+  return shipped;
 }
 
 // Check a packet against a report/v1 source the caller gives. The source must be the one the
@@ -147,8 +146,9 @@ async function policy1RenderInputs(packetDir, manifest) {
 // render-policy/1 packet carries no source, so it is then rebuilt from this one and
 // compared. A render-policy/2 packet carries its source, and verifyPacketFull has already
 // rebuilt it from that, so the digest is the whole check: a store of mixed policies can
-// take --source on every packet. Same result shape as reproducePacket.
-export async function reproduceFromSource(packetDir, sourceBytes, { label = 'the source' } = {}) {
+// take --source on every packet. That makes this safe only after verifyPacketFull, so it is
+// not exported: verifyPacketWithSource is the entry point. Same result shape as reproducePacket.
+async function reproduceFromSource(packetDir, sourceBytes, { label = 'the source' } = {}) {
   const fail = (path, message) => ({ ok: false, errors: [finding(path, message)], output: null });
   let manifest;
   try {

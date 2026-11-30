@@ -456,11 +456,13 @@ export function fontFacePrefix(fontAssets) {
   return Buffer.from(lines.join(''), 'utf8');
 }
 
-// The fonts every render-policy/1 build embeds. A policy/1 build may override the
-// stylesheet but never the fonts, and they are the same bytes in every release, so
-// `canon verify --source` rebuilds from these, not from the fonts the packet carries.
-export function policy1ReproductionFonts() {
-  return readRenderInputs(RENDER_POLICY_1).fontAssets;
+// The renderer inputs `canon verify --source` rebuilds a render-policy/1 packet from: the
+// shipped policy/1 stylesheet and fonts, the same bytes in every release. A policy/1 build
+// cannot override the fonts, and only the programmatic API can override the stylesheet; a
+// packet sealed from other inputs is refused, not rebuilt from what it carries.
+export function policy1ReproductionInputs() {
+  const { stylesheetBytes, fontAssets } = readRenderInputs(RENDER_POLICY_1);
+  return { stylesheetBytes, fontAssets };
 }
 
 // Exactly the renderer inputs reproduction rebuilds a render-policy/2 packet from: the

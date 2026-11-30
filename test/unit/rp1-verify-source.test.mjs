@@ -2,14 +2,14 @@
 // carries no source, so verify's independent rules cannot tell whether index.html and report.md
 // say the source's words (render-policy-2.md "Known limits"). Each defect below is resealed
 // (inventory, content ID, checksums) so the plain verify passes, and the test requires that only
-// the rebuild from the given source refuses it. The red controls RV126-RV130 disable each part.
+// the rebuild from the given source refuses it. The red controls RV126-RV133 disable each part.
 import assert from 'node:assert/strict';
 import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 import { assemblePacket, buildPacket, loadRenderInputs } from '../../src/packet/build.mjs';
-import { reproduceFromSource, verifyPacketFull, verifyPacketWithSource } from '../../src/packet/reproduce.mjs';
+import { verifyPacketFull, verifyPacketWithSource } from '../../src/packet/reproduce.mjs';
 import { sha256Hex } from '../../src/hash.mjs';
 import { TOOL } from '../../src/policy.mjs';
 import { FIXTURE, REPO, resealBundle, runCli, tempDir } from '../helpers.mjs';
@@ -39,16 +39,32 @@ async function resealedChange(t, packet, file, from, to) {
   return dir;
 }
 
-test('[RV-SRC] render-policy/1 packets rebuild from their source (three fixtures, a house stylesheet)', async (t) => {
+test('[RV-SRC] render-policy/1 packets rebuild from their source (three fixtures)', async (t) => {
   for (const source of SOURCES) {
     const r = await verifyPacketWithSource(await build(t, source), source);
     assert.equal(r.ok, true, `${relative(REPO, source)}:\n${fmt(r.errors)}`);
   }
-  // Policy/1 accepts a stylesheet override; the rebuild reads the stylesheet the packet carries.
-  const house = Buffer.concat([(await loadRenderInputs(P1)).stylesheetBytes, Buffer.from('\n/* house stylesheet */\n')]);
-  const r = await verifyPacketWithSource(await build(t, FIXTURE, { stylesheetBytes: house }), FIXTURE);
-  assert.equal(r.ok, true, fmt(r.errors));
 });
+
+// The programmatic API accepts a policy/1 stylesheet override. The policy/1 CSS rules allow
+// `content` text and local() fonts, so a stylesheet can add words the source does not have;
+// --source refuses every stylesheet but the shipped one, even a harmless comment.
+for (const [name, extra] of [
+  ['a comment', '/* house stylesheet */'],
+  ['content text', '.title-meta dt::after{content:" (REVOKED) "}'],
+  ['a local() font', '@font-face{font-family:"Libron";src:local("Wingdings");font-style:normal;font-weight:400;font-display:swap}'],
+]) {
+  test(`[RV-SRC] a packet with a stylesheet override (${name}) passes verify and fails --source`, async (t) => {
+    const house = Buffer.concat([(await loadRenderInputs(P1)).stylesheetBytes, Buffer.from(`\n${extra}\n`)]);
+    const packet = await build(t, FIXTURE, { stylesheetBytes: house });
+    assert.equal((await verifyPacketFull(packet)).ok, true, fmt((await verifyPacketFull(packet)).errors));
+    const r = await verifyPacketWithSource(packet, FIXTURE);
+    assert.equal(r.ok, false);
+    assert.equal(r.errors.length, 1, fmt(r.errors));
+    assert.match(r.errors[0].path, /^assets\/[0-9a-f]{64}\.css$/);
+    assert.match(r.errors[0].message, /the source cannot vouch for this page/);
+  });
+}
 
 for (const file of ['index.html', 'report.md']) {
   test(`[RV-SRC] a resealed word change in ${file} passes verify and fails --source`, async (t) => {
@@ -107,7 +123,7 @@ test('[RV-SRC] a resealed packet that embeds another font passes verify and fail
   const r = await verifyPacketWithSource(dir, FIXTURE);
   assert.equal(r.ok, false);
   assert.deepEqual(r.errors.map((e) => e.path), [newCss], fmt(r.errors));
-  assert.match(r.errors[0].message, /carries other fonts/);
+  assert.match(r.errors[0].message, /the source cannot vouch for this page/);
 });
 
 // The recorded tool a reproduction passes is held to the policy/2 build-metadata rules, so
@@ -122,10 +138,10 @@ test('[RV-SRC] a recorded render-policy/1 tool with an invalid version is refuse
 });
 
 test('[RV-SRC] a source that is not the packet\'s source is refused by its digest', async (t) => {
-  const r = await reproduceFromSource(await build(t), await readFile(SOURCES[1]), { label: 'views-demo' });
+  const r = await verifyPacketWithSource(await build(t), SOURCES[1]);
   assert.equal(r.ok, false);
   assert.deepEqual(r.errors.map((e) => e.path), ['manifest.json#/report/sourceSha256'], fmt(r.errors));
-  assert.match(r.errors[0].message, /views-demo is not this packet's source/);
+  assert.match(r.errors[0].message, /views-demo\.report\.json is not this packet's source/);
 });
 
 test('[RV-SRC] --source checks a render-policy/2 packet by its source digest, and is refused together with --reissue-of', async (t) => {
