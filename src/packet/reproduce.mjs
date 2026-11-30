@@ -12,19 +12,19 @@
 // A render-policy/1 packet carries no source, so verify alone cannot compare its words with
 // anything (render-policy-2.md "Known limits"). `canon verify <packet> --source <report.json>`
 // closes that gap on request for a packet sealed from the shipped stylesheet and fonts:
-// verifyPacketWithSource rebuilds the policy/1 packet from the given source and those inputs
-// and requires the same byte identity. It reads no rule into verify.mjs, so the
+// verifyPacketWithSource rebuilds the policy/1 packet from the given source, the evidence
+// files beside it and those inputs, and requires the same byte identity. It reads no rule into verify.mjs, so the
 // frozen policy/1 rules and content IDs stay as they are.
 //
 // This module may import the builder and renderer; verify.mjs must not.
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { canonicalBytes } from '../canonical-json.mjs';
 import { sha256Hex } from '../hash.mjs';
 import { RENDER_POLICY_1, RENDER_POLICY_2 } from '../policy.mjs';
 import { parseReportText, validateReport } from '../report/validate.mjs';
 import { verifySiteBundle } from '../site/verify.mjs';
-import { assemblePacket, fontFacePrefix, policy1ReproductionInputs, reproductionRenderInputs } from './build.mjs';
+import { assemblePacket, BuildError, fontFacePrefix, loadEvidence, policy1ReproductionInputs, reproductionRenderInputs } from './build.mjs';
 import { reissueRelationFindings, verifyPacket } from './verify.mjs';
 
 const finding = (path, message) => ({ code: 'reproduction', path, message });
@@ -141,14 +141,17 @@ async function policy1RenderInputs(packetDir, manifest) {
   return shipped;
 }
 
-// Check a packet against a report/v1 source the caller gives. The source must be the one the
-// packet was sealed from: its canonical bytes hash to manifest.report.sourceSha256. A
+// Check a packet against a report/v1 source the caller gives: the packet must be what
+// `canon build <source>` produces. The source must be the one the packet was sealed from: its
+// canonical bytes hash to manifest.report.sourceSha256. A report/v1 file evidence item records
+// no digest, so each evidence file is read beside the source as the build reads it (baseDir,
+// loadEvidence) and must equal the packet's evidence file. A
 // render-policy/1 packet carries no source, so it is then rebuilt from this one and
 // compared. A render-policy/2 packet carries its source, and verifyPacketFull has already
 // rebuilt it from that, so the digest is the whole check: a store of mixed policies can
 // take --source on every packet. That makes this safe only after verifyPacketFull, so it is
 // not exported: verifyPacketWithSource is the entry point. Same result shape as reproducePacket.
-async function reproduceFromSource(packetDir, sourceBytes, { label = 'the source' } = {}) {
+async function reproduceFromSource(packetDir, sourceBytes, { label = 'the source', baseDir }) {
   const fail = (path, message) => ({ ok: false, errors: [finding(path, message)], output: null });
   let manifest;
   try {
@@ -170,10 +173,22 @@ async function reproduceFromSource(packetDir, sourceBytes, { label = 'the source
   if (digest !== manifest.report?.sourceSha256) {
     return fail('manifest.json#/report/sourceSha256', `${label} is not this packet's source: its canonical SHA-256 is ${digest}, the packet records ${manifest.report?.sourceSha256}`);
   }
-  if (build.renderPolicy === RENDER_POLICY_2) return { ok: true, errors: [], output: null };
 
+  let sourceEvidence;
+  try {
+    sourceEvidence = await loadEvidence(report, baseDir);
+  } catch (err) {
+    if (!(err instanceof BuildError)) throw err;
+    return fail('source', `the evidence of ${label} does not load as canon build loads it: ${err.message}`);
+  }
   const evidence = await packetEvidenceBytes(packetDir, manifest, report);
   if (evidence.error) return fail(evidence.error.path, evidence.error.message);
+  for (const item of report.evidence) {
+    if (item.kind === 'file' && !evidence.bytes.get(item.id).equals(sourceEvidence.get(item.id))) {
+      return fail(`evidence ${item.id}`, `the packet's evidence file for ${JSON.stringify(item.id)} differs from ${item.path} beside ${label}`);
+    }
+  }
+  if (build.renderPolicy === RENDER_POLICY_2) return { ok: true, errors: [], output: null };
   const inputs = await policy1RenderInputs(packetDir, manifest);
   if (inputs.error) return fail(inputs.error.path, inputs.error.message);
 
@@ -210,12 +225,14 @@ export async function verifyPacketWithSource(packetDir, sourcePath) {
   const result = await verifyPacketFull(packetDir);
   if (!result.ok) return result;
   let bytes;
+  let baseDir;
   try {
     bytes = await readFile(sourcePath);
+    baseDir = await realpath(dirname(resolve(sourcePath)));
   } catch (err) {
     return { ...result, ok: false, errors: [finding('source', `${sourcePath} is unreadable: ${err.message}`)] };
   }
-  const repro = await reproduceFromSource(packetDir, bytes, { label: sourcePath });
+  const repro = await reproduceFromSource(packetDir, bytes, { label: sourcePath, baseDir });
   return repro.ok ? result : { ...result, ok: false, errors: [...result.errors, ...repro.errors] };
 }
 

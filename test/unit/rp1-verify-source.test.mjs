@@ -2,7 +2,7 @@
 // carries no source, so verify's independent rules cannot tell whether index.html and report.md
 // say the source's words (render-policy-2.md "Known limits"). Each defect below is resealed
 // (inventory, content ID, checksums) so the plain verify passes, and the test requires that only
-// the rebuild from the given source refuses it. The red controls RV126-RV133 disable each part.
+// the rebuild from the given source refuses it. The red controls RV126-RV134 disable each part.
 import assert from 'node:assert/strict';
 import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
@@ -135,6 +135,36 @@ test('[RV-SRC] a recorded render-policy/1 tool with an invalid version is refuse
     () => assemblePacket(report, { evidenceBytes: new Map(), ...inputs, renderPolicy: P1, tool: { ...TOOL, version: '1.0.0<b>' } }),
     (err) => err.code === 'build-metadata',
   );
+});
+
+// A report/v1 file evidence item records no digest, so a packet built from the same source
+// beside other evidence bytes has the same sourceSha256. --source reads the evidence beside the
+// given source, as canon build does, and refuses the packet, for either policy.
+for (const policy of [P1, 'render-policy/2']) {
+  test(`[RV-SRC] a ${policy} packet built beside other evidence fails --source`, async (t) => {
+    const copy = await tempDir(t, 'canon-rv-src-ev');
+    await cp(join(REPO, 'fixtures/report'), copy, { recursive: true });
+    const report = JSON.parse(await readFile(FIXTURE, 'utf8'));
+    const item = report.evidence.find((e) => e.kind === 'file' && e.mediaType === 'text/plain');
+    await writeFile(join(copy, item.path), 'FORGED: other evidence bytes\n');
+    const out = join(await tempDir(t, 'canon-rv-src-ev-out'), 'p');
+    await buildPacket({ reportPath: join(copy, relative(join(REPO, 'fixtures/report'), FIXTURE)), outDir: out, renderPolicy: policy });
+    assert.equal((await verifyPacketFull(out)).ok, true);
+    assert.equal((await verifyPacketWithSource(out, join(copy, relative(join(REPO, 'fixtures/report'), FIXTURE)))).ok, true, 'beside its own evidence it passes');
+    const r = await verifyPacketWithSource(out, FIXTURE);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.errors.map((e) => e.path), [`evidence ${item.id}`], fmt(r.errors));
+  });
+}
+
+test('[RV-SRC] a source whose evidence files are not beside it is refused', async (t) => {
+  const packet = await build(t);
+  const lone = join(await tempDir(t, 'canon-rv-src-lone'), 'source.report.json');
+  await cp(FIXTURE, lone);
+  const r = await verifyPacketWithSource(packet, lone);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.errors.map((e) => e.path), ['source'], fmt(r.errors));
+  assert.match(r.errors[0].message, /does not load as canon build loads it/);
 });
 
 test('[RV-SRC] a source that is not the packet\'s source is refused by its digest', async (t) => {

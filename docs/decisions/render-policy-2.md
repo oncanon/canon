@@ -314,8 +314,11 @@ Components follow BRIEF §2 and §3:
     with the override, therefore keeps that weakness, and an alias may still point at it. The gate
     stops new policy/1 packets from entering a store silently; it does not make old ones trustworthy.
     Since 2026-11-30, `canon verify <packet> --source <report.json>` closes this for one packet whose
-    source is at hand. The source's canonical SHA-256 must equal `manifest.report.sourceSha256`. The
-    packet is then rebuilt from that source, with the stylesheet and fonts canon ships for policy/1
+    source is at hand: the packet must be what `canon build <report.json>` produces. The source's
+    canonical SHA-256 must equal `manifest.report.sourceSha256`. A report/v1 file evidence item
+    records no digest, so each evidence file is read beside the source, as the build reads it, and
+    must equal the packet's evidence file (for a policy/2 packet too). The packet is then rebuilt
+    from that source and evidence, with the stylesheet and fonts canon ships for policy/1
     (`variant-a.css` and the Libron faces, the same bytes in every release) and the recorded
     `manifest.build` tool, and every file and the manifest identity must be byte-identical. A packet
     whose stylesheet asset is not the shipped one is refused: the policy/1 CSS rules allow `content`
