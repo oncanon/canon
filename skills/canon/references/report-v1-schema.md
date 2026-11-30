@@ -369,6 +369,10 @@ At least **one** evidence item is required in every report:
      - Exactly one state must set `initial: true`. Every transition's `from`/`to` must reference a declared state id.
      - A `final` state cannot start a transition. A transition with the same `from`, `to` and `label` as an earlier one is rejected. A state can be both `initial` and `final`.
      - Each state's `label` must be unique in the diagram, because the HTML, the SVG and the Markdown name states by label.
+     - `caption` is required, and the diagram needs at least one transition.
+     - Limits: 1 to 24 states, 1 to 48 transitions, 80 characters per state label, 120 per transition label.
+     - A state or transition `label` cannot start or end with whitespace.
+     - The drawing stacks the states in one column, with the initial state at the top. A transition to the next state down is a short arrow with its full label. Every other transition runs in a lane beside the column and carries its number in the transition list.
 - **`tree`** (ASCII structural view, rendered inside a fenced code block in both HTML and Markdown so the two artifacts are byte-identical):
   ```json
   {
@@ -388,6 +392,7 @@ At least **one** evidence item is required in every report:
   ```
   - `kind`: `"file"` (shallow file tree with a short note per row on what each file owns), `"call"` (runtime call order), or `"component"` (UI structure, with state/module boundaries in notes).
   - Each `Node` is `{ "label": string, "note"?: Inline, "change"?: "added"|"removed"|"changed", "children"?: Node[] }`. `change` marks a row as a diff-shaped addition, removal, or edit (rendered with a `+`/`-`/`~` gutter glyph).
-  - Limits: depth 6, at most 16 children per node, at most 200 nodes total in one tree.
-  - A `note` accepts only plain text, `code`, `em` and `strong` segments. `cite` and `link` segments are rejected, because a tree row is ASCII art and cannot carry a link. To cite evidence, give the tree block its own `"evidence": ["E1"]` array, as for `chart` and `diagram`; both renderings then list it after the caption.
+  - Limits: depth 6, at most 16 children per node, at most 200 nodes total in one tree, 120 characters per `label`.
+  - When `children` is present, it must contain at least one node. Leave it out for a leaf.
+  - A `note` accepts only plain text, `code`, `em` and `strong` segments. `cite` and `link` segments are rejected, because a tree row is ASCII art and cannot carry a link. `code`, `em` and `strong` are drawn as plain text: the tree keeps no formatting. To cite evidence, give the tree block its own `"evidence"` array of evidence ids (for example `["ev-check"]`), as for `chart` and `diagram`; both renderings then list it after the caption.
   - Box-drawing characters (U+2500 to U+257F) are rejected in a `label` or `note`, so a row cannot draw a fake branch.

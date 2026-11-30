@@ -3314,131 +3314,147 @@ function verifyTopologyDiagramSvg(svgEl, groupsMeta, edgesMeta) {
   return idx === svgEl.children.length;
 }
 
-// Independent re-derivation of src/render/svg-diagram.mjs renderStateDiagram: every
-// node box, badge, title line, edge, arrowhead, label pill and the initial-state marker
-// must sit exactly where the ledger's states and transitions put them. The ledger names
-// states by label, so (as for topology) an edge matches any pair of states carrying its
-// from/to labels whose geometry is the one drawn.
+// Independent re-derivation of src/render/svg-diagram.mjs renderStateDiagram. States stack
+// in one column, the initial state first and the rest in ledger order. A transition to the
+// next row down (first one per pair) is a straight arrow with its full label; every other
+// transition runs in a side lane (backward on the left, forward and self-loops on the
+// right), first-fit by overlapping row span, and carries its 1-based ledger number. Every
+// edge, node box, badge, title line, pill and the initial marker must sit exactly there.
+// State labels are unique (validator rule duplicate-label), so the ledger maps each
+// transition to one pair of boxes.
 function verifyStateDiagramSvg(svgEl, statesMeta, edgesMeta) {
   const n = statesMeta.length;
   if (n < 1 || n > 24 || edgesMeta.length < 1 || edgesMeta.length > 48) return false;
   if (statesMeta.filter((st) => st.initial).length !== 1) return false;
-  const cols = n <= 5 ? n : Math.ceil(n / Math.ceil(n / 4));
-  const rows = Math.ceil(n / cols);
+  const labels = statesMeta.map((st) => st.label);
+  if (new Set(labels).size !== labels.length) return false;
+  const r1 = (v) => String(Number(v.toFixed(1)));
   const nodeW = 176;
   const nodeH = 60;
-  const gapX = 70;
-  const gapY = 64;
-  const padX = 48;
+  const gapY = 56;
   const padY = 40;
-  const width = padX * 2 + cols * nodeW + (cols - 1) * gapX;
-  const height = padY * 2 + rows * nodeH + (rows - 1) * gapY;
-  if (!isSvgRootEl(svgEl, 'svg:svg-graphic,svg-graphic--state', `0 0 ${width} ${height}`)) return false;
+  const padX = 32;
+  const laneMargin = 28;
+  const laneGap = 26;
+  const minWidth = 560;
 
-  const boxes = statesMeta.map((st, i) => {
-    const row = Math.floor(i / cols);
-    const colInRow = i % cols;
-    const col = row % 2 === 0 ? colInRow : cols - 1 - colInRow;
-    return { label: st.label, final: st.final, initial: st.initial, x: padX + col * (nodeW + gapX), y: padY + row * (nodeH + gapY), w: nodeW, h: nodeH };
-  });
-  const exitPoint = (box, dx, dy) => {
-    const cx = box.x + box.w / 2;
-    const cy = box.y + box.h / 2;
-    if (dx === 0 && dy === 0) return { x: cx, y: cy };
-    const scaleX = dx !== 0 ? (box.w / 2) / Math.abs(dx) : Infinity;
-    const scaleY = dy !== 0 ? (box.h / 2) / Math.abs(dy) : Infinity;
-    const scale = Math.min(scaleX, scaleY);
-    return { x: cx + dx * scale, y: cy + dy * scale };
-  };
-  const edgeGeometry = (a, b) => {
-    if (a === b) {
-      const x1 = a.x + a.w / 2 - 18;
-      const x2 = a.x + a.w / 2 + 18;
-      const loopY = a.y - 30;
-      return {
-        loop: true, d: `M ${x1} ${a.y} C ${x1} ${loopY}, ${x2} ${loopY}, ${x2} ${a.y}`,
-        points: arrowHeadPointsLocal(x2, a.y, Math.PI / 2), labelX: (x1 + x2) / 2, labelY: loopY + 4,
-      };
+  const initial = statesMeta.find((st) => st.initial);
+  const column = [initial, ...statesMeta.filter((st) => st !== initial)];
+  const rowOf = new Map(column.map((st, i) => [st.label, i]));
+  const routes = [];
+  const usedStraight = new Set();
+  const laneSpans = { left: [], right: [] };
+  for (const [index, edge] of edgesMeta.entries()) {
+    if (!rowOf.has(edge.fromLbl) || !rowOf.has(edge.toLbl)) return false;
+    const from = rowOf.get(edge.fromLbl);
+    const to = rowOf.get(edge.toLbl);
+    if (to - from === 1 && !usedStraight.has(from)) {
+      usedStraight.add(from);
+      routes.push({ index, from, to, side: null, label: edge.label });
+      continue;
     }
-    const dx = (b.x + b.w / 2) - (a.x + a.w / 2);
-    const dy = (b.y + b.h / 2) - (a.y + a.h / 2);
-    const start = exitPoint(a, dx, dy);
-    const end = exitPoint(b, -dx, -dy);
-    return {
-      loop: false,
-      line: { x1: start.x.toFixed(1), y1: start.y.toFixed(1), x2: end.x.toFixed(1), y2: end.y.toFixed(1) },
-      points: arrowHeadPointsLocal(end.x, end.y, Math.atan2(end.y - start.y, end.x - start.x)),
-      labelX: (start.x + end.x) / 2, labelY: (start.y + end.y) / 2 - 6,
-    };
+    const side = to < from ? 'left' : 'right';
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    const spans = laneSpans[side];
+    let lane = 0;
+    while (lane < spans.length && spans[lane].some(([a, b]) => !(hi < a || b < lo))) lane += 1;
+    if (lane === spans.length) spans.push([]);
+    spans[lane].push([lo, hi]);
+    routes.push({ index, from, to, side, lane, label: edge.label });
+  }
+  const sideExtent = (count) => (count === 0 ? 0 : laneMargin + laneGap * (count - 1));
+  const leftW = sideExtent(laneSpans.left.length);
+  const rightW = sideExtent(laneSpans.right.length);
+  const contentW = leftW + nodeW + rightW + 2 * padX;
+  const width = contentW > minWidth ? contentW : minWidth;
+  const height = 2 * padY + n * nodeH + (n - 1) * gapY;
+  const left = (width - contentW) / 2 + padX + leftW;
+  const right = left + nodeW;
+  const mid = left + nodeW / 2;
+  const top = (row) => padY + row * (nodeH + gapY);
+  if (!isSvgRootEl(svgEl, 'svg:svg-graphic,svg-graphic--state', `0 0 ${r1(width)} ${r1(height)}`)) return false;
+
+  // Port heights: per box side, lane endpoints in ledger order (out before in).
+  const sidePorts = new Map();
+  const portKey = (row, side) => `${side}@${row}`;
+  for (const rt of routes) {
+    if (!rt.side) continue;
+    for (const [row, tag] of [[rt.from, 'o'], [rt.to, 'i']]) {
+      const k = portKey(row, rt.side);
+      sidePorts.set(k, [...(sidePorts.get(k) ?? []), `${rt.index}${tag}`]);
+    }
+  }
+  const portAt = (row, side, tag) => {
+    const list = sidePorts.get(portKey(row, side));
+    return top(row) + ((list.indexOf(tag) + 1) * nodeH) / (list.length + 1);
   };
 
   let idx = 0;
-  const placedPills = [];
-  const expectedPills = [];
-  for (const edge of edgesMeta) {
-    const edgeG = svgEl.children[idx++];
-    if (!isSvgGroupEl(edgeG, 'g:svg-edge-group', 2)) return false;
-    let matched = null;
-    for (const a of boxes) {
-      if (a.label !== edge.fromLbl) continue;
-      for (const b of boxes) {
-        if (b.label !== edge.toLbl) continue;
-        const geom = edgeGeometry(a, b);
-        const bodyOk = geom.loop
-          ? isLeafSvgEl(edgeG.children[0], 'path:svg-edge', { d: geom.d, fill: 'none' })
-          : isLeafSvgEl(edgeG.children[0], 'line:svg-edge', geom.line);
-        if (bodyOk && isLeafSvgEl(edgeG.children[1], 'polygon:svg-arrow', { points: geom.points })) {
-          matched = geom;
-          break;
-        }
+  const pills = [];
+  for (const rt of routes) {
+    const g = svgEl.children[idx++];
+    if (!isSvgGroupEl(g, 'g:svg-edge-group', 2)) return false;
+    if (!rt.side) {
+      const ya = top(rt.from) + nodeH;
+      const yb = top(rt.to);
+      if (!isLeafSvgEl(g.children[0], 'line:svg-edge', { x1: r1(mid), y1: r1(ya), x2: r1(mid), y2: r1(yb - 3) })
+        || !isLeafSvgEl(g.children[1], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(mid, yb, Math.PI / 2) })) {
+        return false;
       }
-      if (matched) break;
+      const text = clampSvgLabelText(rt.label, 155, 10, true);
+      pills.push({ x: mid, y: ya + gapY / 2 + 4, w: Math.max(48, estSvgPxLocal(text, 10, true) + 16), text });
+      continue;
     }
-    if (!matched) return false;
-    const text = clampSvgLabelText(edge.label, 155, 10, true);
-    const pw = Math.max(48, estSvgPxLocal(text, 10, true) + 16);
-    const px = Math.max(pw / 2 + 8, Math.min(width - pw / 2 - 8, matched.labelX));
-    let py = matched.labelY;
-    while (placedPills.some((prev) => Math.abs(prev.y - py) < 17 && Math.abs(prev.x - px) < (prev.w + pw) / 2 + 6)) {
-      py += 18;
-    }
-    placedPills.push({ x: px, y: py, w: pw });
-    expectedPills.push({ px, py, pw, text });
-  }
-  for (const pill of expectedPills) {
-    const pillG = svgEl.children[idx++];
-    if (!isSvgGroupEl(pillG, 'g:svg-edge-label-group', 2)
-      || !isLeafSvgEl(pillG.children[0], 'rect:svg-edge-pill', { x: (pill.px - pill.pw / 2).toFixed(1), y: (pill.py - 11).toFixed(1), width: pill.pw.toFixed(1), height: 16, rx: 4 })
-      || !isLeafSvgEl(pillG.children[1], 'text:svg-edge-label', { x: pill.px.toFixed(1), y: pill.py.toFixed(1), 'text-anchor': 'middle' }, pill.text)) {
+    const onRight = rt.side === 'right';
+    const boxEdge = onRight ? right : left;
+    const laneX = onRight ? right + laneMargin + rt.lane * laneGap : left - laneMargin - rt.lane * laneGap;
+    const ya = portAt(rt.from, rt.side, `${rt.index}o`);
+    const yb = portAt(rt.to, rt.side, `${rt.index}i`);
+    if (!isLeafSvgEl(g.children[0], 'path:svg-edge', { d: `M ${r1(boxEdge)} ${r1(ya)} H ${r1(laneX)} V ${r1(yb)} H ${r1(boxEdge)}`, fill: 'none' })
+      || !isLeafSvgEl(g.children[1], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(boxEdge, yb, onRight ? Math.PI : 0) })) {
       return false;
     }
+    const text = String(rt.index + 1);
+    pills.push({ x: laneX, y: (ya + yb) / 2 + 4, w: Math.max(20, estSvgPxLocal(text, 10, true) + 10), text });
   }
-  for (const box of boxes) {
-    const { x, y } = box;
-    const lines = wrapSvgPxLocal(box.label, nodeW - 24, 2, 12, false);
+
+  for (const [row, st] of column.entries()) {
+    const x = left;
+    const y = top(row);
+    const lines = wrapSvgPxLocal(st.label, nodeW - 24, 2, 12, false);
     const textStartY = lines.length === 1 ? y + nodeH / 2 + 5 : y + nodeH / 2 - 2;
-    const badgeCount = box.final ? 2 : 0;
+    const badgeCount = st.final ? 2 : 0;
     const nodeG = svgEl.children[idx++];
     if (!isSvgGroupEl(nodeG, 'g:svg-node', 2 + badgeCount + lines.length)
-      || !isLeafSvgEl(nodeG.children[0], 'rect:svg-node__box', { x, y, width: nodeW, height: nodeH, rx: box.final ? 28 : 7 })
-      || !isLeafSvgEl(nodeG.children[1], 'rect:svg-node__accent', { x, y, width: nodeW, height: 4, rx: 2 })) {
+      || !isLeafSvgEl(nodeG.children[0], 'rect:svg-node__box', { x: r1(x), y: r1(y), width: nodeW, height: nodeH, rx: st.final ? 28 : 7 })
+      || !isLeafSvgEl(nodeG.children[1], 'rect:svg-node__accent', { x: r1(x), y: r1(y), width: nodeW, height: 4, rx: 2 })) {
       return false;
     }
-    if (box.final && (!isLeafSvgEl(nodeG.children[2], 'rect:svg-node__pill', { x: x + nodeW - 42, y: y + 10, width: 32, height: 16, rx: 4 })
-      || !isLeafSvgEl(nodeG.children[3], 'text:svg-node__num', { x: x + nodeW - 26, y: y + 21, 'text-anchor': 'middle' }, 'FIN'))) {
+    if (st.final && (!isLeafSvgEl(nodeG.children[2], 'rect:svg-node__pill', { x: r1(x + nodeW - 42), y: r1(y + 10), width: 32, height: 16, rx: 4 })
+      || !isLeafSvgEl(nodeG.children[3], 'text:svg-node__num', { x: r1(x + nodeW - 26), y: r1(y + 21), 'text-anchor': 'middle' }, 'FIN'))) {
       return false;
     }
     for (let li = 0; li < lines.length; li += 1) {
-      if (!isLeafSvgEl(nodeG.children[2 + badgeCount + li], 'text:svg-node__title', { x: x + nodeW / 2, y: textStartY + li * 15, 'text-anchor': 'middle' }, lines[li])) {
+      if (!isLeafSvgEl(nodeG.children[2 + badgeCount + li], 'text:svg-node__title', { x: r1(mid), y: r1(textStartY + li * 15), 'text-anchor': 'middle' }, lines[li])) {
         return false;
       }
     }
   }
-  const init = boxes.find((b) => b.initial);
-  const initX = init.x + init.w / 2;
-  if (!isLeafSvgEl(svgEl.children[idx++], 'circle:svg-msg__origin', { cx: initX, cy: init.y - 28, r: 4 })
-    || !isLeafSvgEl(svgEl.children[idx++], 'line:svg-edge', { x1: initX, y1: init.y - 24, x2: initX, y2: init.y - 3 })
-    || !isLeafSvgEl(svgEl.children[idx++], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(initX, init.y, Math.PI / 2) })) {
+
+  for (const pill of pills) {
+    const pillG = svgEl.children[idx++];
+    if (!isSvgGroupEl(pillG, 'g:svg-edge-label-group', 2)
+      || !isLeafSvgEl(pillG.children[0], 'rect:svg-edge-pill', { x: r1(pill.x - pill.w / 2), y: r1(pill.y - 11), width: r1(pill.w), height: 16, rx: 4 })
+      || !isLeafSvgEl(pillG.children[1], 'text:svg-edge-label', { x: r1(pill.x), y: r1(pill.y), 'text-anchor': 'middle' }, pill.text)) {
+      return false;
+    }
+  }
+
+  const y0 = top(0);
+  if (!isLeafSvgEl(svgEl.children[idx++], 'circle:svg-msg__origin', { cx: r1(mid), cy: r1(y0 - 28), r: 4 })
+    || !isLeafSvgEl(svgEl.children[idx++], 'line:svg-edge', { x1: r1(mid), y1: r1(y0 - 24), x2: r1(mid), y2: r1(y0 - 3) })
+    || !isLeafSvgEl(svgEl.children[idx++], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(mid, y0, Math.PI / 2) })) {
     return false;
   }
   return idx === svgEl.children.length;
@@ -8200,7 +8216,8 @@ function verifyItemSectionMd(nonFenced, h2Row, itemEndIdx, page, manifest, seenL
         return c;
       }
       if (block.kind === 'state') {
-        const parts = block.states.map((s) => `${s.label}${s.initial ? ' (initial)' : ''}${s.final ? ' (final)' : ''}`);
+        // Each state is **label** in bold, then its markers in plain text outside the bold.
+        const parts = block.states.map((s) => ({ label: s.label, markers: `${s.initial ? ' (initial)' : ''}${s.final ? ' (final)' : ''}` }));
         const statesLine = nonFenced[c]?.text ?? '';
         const prefix = 'States: ';
         if (!isStandaloneMdParagraphRow(nonFenced[c]) || !statesLine.startsWith(prefix)) return -1;
@@ -8211,8 +8228,9 @@ function verifyItemSectionMd(nonFenced, h2Row, itemEndIdx, page, manifest, seenL
             rest = rest.slice(2);
           }
           const lead = splitLeadingGeneratedStrongMd(rest, seenLabels);
-          if (!lead || lead.leadWs !== '' || lead.coreText !== parts[si]) return -1;
-          rest = lead.restRaw;
+          if (!lead || lead.leadWs !== '' || lead.coreText !== parts[si].label) return -1;
+          if (!lead.restRaw.startsWith(parts[si].markers)) return -1;
+          rest = lead.restRaw.slice(parts[si].markers.length);
         }
         if (rest !== '') return -1;
         if (nonFenced[c + 1]?.text !== '' || nonFenced[c + 2]?.text !== '| From | To | Label |' || nonFenced[c + 3]?.text !== '| --- | --- | --- |') {

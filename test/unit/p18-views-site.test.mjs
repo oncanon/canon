@@ -78,6 +78,42 @@ test('[P18] two states with the same label are rejected (the outputs name states
   assert.ok(codes.includes('duplicate-label'));
 });
 
+test('[P18] a state or transition label with leading or trailing whitespace is rejected', () => {
+  const ok = [{ id: 'a', label: 'A', initial: true }, { id: 'b', label: 'B' }];
+  for (const bad of ['A ', ' A', 'A\u00a0']) {
+    const codes = codesFor(state([{ ...ok[0], label: bad }, ok[1]], [{ from: 'a', to: 'b', label: 'go' }]));
+    assert.ok(codes.includes('pattern'), `state label ${JSON.stringify(bad)} was accepted`);
+  }
+  for (const bad of ['go ', ' go']) {
+    assert.ok(codesFor(state(ok, [{ from: 'a', to: 'b', label: bad }])).includes('pattern'), `transition label ${JSON.stringify(bad)} was accepted`);
+  }
+  assert.deepEqual(codesFor(state([{ ...ok[0], label: 'A b' }, ok[1]], [{ from: 'a', to: 'b', label: 'g o' }])), []);
+});
+
+// A label that ends in " (final)" must not read as a final state in the Markdown.
+test('[P18] a state labelled "B (final)" is not shown as final in the Markdown', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'canon-p18-fakefinal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const site = JSON.parse(await readFile(SITE_FIXTURE, 'utf8'));
+  const block = site.items[0].blocks.find((b) => b.type === 'diagram' && b.kind === 'state');
+  block.states[2].label = 'Retrying (final)';
+  const sitePath = join(root, 'site.json');
+  await writeFile(sitePath, JSON.stringify(site));
+  const variant = await buildSiteBundle({ sitePath });
+  const md = variant.output.get(ITEM_MD).toString('utf8');
+  assert.match(md, /\*\*Retrying \(final\)\*\*(?! \(final\))/, 'the fake marker must stay inside the bold label');
+  assert.match(md, /\*\*Done\*\* \(final\)/, 'the real marker must sit outside the bold label');
+  const dir = join(root, 'bundle');
+  for (const [rel, bytes] of variant.output) {
+    await mkdir(dirname(join(dir, rel)), { recursive: true });
+    await writeFile(join(dir, rel), bytes);
+  }
+  assert.equal((await verifySiteBundle(dir)).ok, true);
+  await edit(dir, ITEM_MD, '**Retrying (final)**', '**Retrying** (final)');
+  await resealBundle(dir);
+  assert.equal((await verifySiteBundle(dir)).ok, false, 'a Markdown that marks the wrong state final was accepted');
+});
+
 test('[P18] a state that is both initial and final, with no transitions out, is valid', () => {
   assert.deepEqual(codesFor(state(
     [{ id: 'a', label: 'A', initial: true, final: true }, { id: 'b', label: 'B' }],
@@ -154,7 +190,9 @@ const TAMPERS = [
   ['tree change marker in Markdown', ITEM_MD, '~     ├── util.mjs', '+     ├── util.mjs'],
   ['tree evidence suffix in Markdown', ITEM_MD, 'call targets. Evidence: [E1].', 'call targets.'],
   ['tree body in HTML', ITEM_HTML, 'entry point', 'entry pointX'],
-  ['state list in Markdown', ITEM_MD, '**Done (final)**', '**Done**'],
+  ['final marker in the Markdown state list', ITEM_MD, '**Done** (final)', '**Done**'],
+  ['initial marker in the Markdown state list', ITEM_MD, '**Idle** (initial)', '**Idle**'],
+  ['final marker moved into the bold label', ITEM_MD, '**Done** (final)', '**Done (final)**'],
   ['state transition row in Markdown', ITEM_MD, '| Retrying | Running | retry |', '| Retrying | Done | retry |'],
   ['state transition in the HTML ledger', ITEM_HTML, '<span>transient failure</span>', '<span>transient failureX</span>'],
   ['transition label drawn in the SVG', ITEM_HTML, 'text-anchor="middle">transient failure</text>', 'text-anchor="middle">transient failureX</text>'],
@@ -181,9 +219,9 @@ for (const [name, rel, from, to] of TAMPERS) {
   });
 }
 
-// A harder valid state diagram: two rows (the second runs right to left), a self-loop,
-// a two-line state name, several final states and a back edge. The exact SVG check
-// must accept what the renderer draws for it, and still reject a moved edge.
+// A harder valid state diagram: a self-loop, a two-line state name, two final states,
+// back edges and a skip edge, so both side lanes are used. The exact SVG check must
+// accept what the renderer draws for it, and still reject a moved edge in either route.
 test('[P18] a 7-state diagram with a self-loop and a wrapped name builds, verifies, and rejects a moved edge', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'canon-p18-state7-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -225,5 +263,115 @@ test('[P18] a 7-state diagram with a self-loop and a wrapped name builds, verifi
   await edit(dir, ITEM_HTML, `<line class="svg-edge" x1="${firstLine[1]}"`, `<line class="svg-edge" x1="${(Number(firstLine[1]) + 1).toFixed(1)}"`);
   await resealBundle(dir);
   const bad = await verifySiteBundle(dir);
-  assert.equal(bad.ok, false, 'a moved edge was accepted');
+  assert.equal(bad.ok, false, 'a moved straight edge was accepted');
+  await edit(dir, ITEM_HTML, `<line class="svg-edge" x1="${(Number(firstLine[1]) + 1).toFixed(1)}"`, `<line class="svg-edge" x1="${firstLine[1]}"`);
+  await resealBundle(dir);
+  assert.equal((await verifySiteBundle(dir)).ok, true, 'restoring the straight edge must verify again');
+  const lane = html.match(/<path class="svg-edge" d="M ([0-9.]+) ([0-9.]+) H ([0-9.]+)/);
+  assert.ok(lane, 'expected a lane edge');
+  await edit(dir, ITEM_HTML, lane[0], `<path class="svg-edge" d="M ${lane[1]} ${lane[2]} H ${Number(lane[3]) + 4}`);
+  await resealBundle(dir);
+  assert.equal((await verifySiteBundle(dir)).ok, false, 'a moved lane edge was accepted');
+});
+
+// Drawn geometry, read back from the SVG so the check does not depend on the layout code:
+// no edge segment enters a state box, no label pill overlaps a box, and every pill is
+// painted after every box (so a box can never hide a label).
+function stateSvgGeometry(svg) {
+  const num = (v) => Number(v);
+  const attrs = (tag) => Object.fromEntries([...tag.matchAll(/([a-z][a-z0-9-]*)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const boxes = [];
+  const pills = [];
+  const segments = [];
+  let lastBoxAt = -1;
+  let firstPillAt = Infinity;
+  for (const m of svg.matchAll(/<(rect|line|path)\b[^>]*>/g)) {
+    const a = attrs(m[0]);
+    if (m[1] === 'rect' && a.class === 'svg-node__box') {
+      boxes.push({ x: num(a.x), y: num(a.y), w: num(a.width), h: num(a.height) });
+      lastBoxAt = m.index;
+    } else if (m[1] === 'rect' && a.class === 'svg-edge-pill') {
+      pills.push({ x: num(a.x), y: num(a.y), w: num(a.width), h: num(a.height) });
+      firstPillAt = Math.min(firstPillAt, m.index);
+    } else if (m[1] === 'line' && a.class === 'svg-edge') {
+      segments.push([[num(a.x1), num(a.y1)], [num(a.x2), num(a.y2)]]);
+    } else if (m[1] === 'path' && a.class === 'svg-edge') {
+      // M/H/V/L/C commands: walk every point (curve control points included) as a polyline.
+      const tokens = a.d.match(/[A-Za-z]|-?[0-9.]+/g);
+      let cur = null;
+      let cmd = null;
+      const pts = [];
+      for (let i = 0; i < tokens.length;) {
+        if (/[A-Za-z]/.test(tokens[i])) { cmd = tokens[i]; i += 1; continue; }
+        if (cmd === 'H') cur = [num(tokens[i++]), cur[1]];
+        else if (cmd === 'V') cur = [cur[0], num(tokens[i++])];
+        else { cur = [num(tokens[i]), num(tokens[i + 1])]; i += 2; }
+        pts.push(cur);
+      }
+      for (let i = 1; i < pts.length; i += 1) segments.push([pts[i - 1], pts[i]]);
+    }
+  }
+  return { boxes, pills, segments, pillsAfterBoxes: firstPillAt > lastBoxAt };
+}
+
+function segmentEntersBox([[x1, y1], [x2, y2]], b) {
+  // Liang-Barsky clip against the open box interior, shrunk by 0.5px so a segment that
+  // only touches a box side (a port) does not count.
+  const e = 0.5;
+  const [minX, maxX, minY, maxY] = [b.x + e, b.x + b.w - e, b.y + e, b.y + b.h - e];
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, q] of [[-dx, x1 - minX], [dx, maxX - x1], [-dy, y1 - minY], [dy, maxY - y1]]) {
+    if (p === 0) { if (q < 0) return false; continue; }
+    const r = q / p;
+    if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; }
+  }
+  return t1 - t0 > 1e-9;
+}
+
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+test('[P18] a state diagram never draws an edge through a box or a label under a box', async () => {
+  const { renderStateDiagram } = await import('../../src/render/svg-diagram.mjs');
+  const site = JSON.parse(await readFile(SITE_FIXTURE, 'utf8'));
+  const demo = site.items[0].blocks.find((b) => b.type === 'diagram' && b.kind === 'state');
+  const seven = state([
+    { id: 'idle', label: 'Idle', initial: true },
+    { id: 'queued', label: 'Queued' },
+    { id: 'running', label: 'Running the long-named job step' },
+    { id: 'backoff', label: 'Backoff' },
+    { id: 'retrying', label: 'Retrying' },
+    { id: 'done', label: 'Done', final: true },
+    { id: 'failed', label: 'Failed', final: true },
+  ], [
+    { from: 'idle', to: 'queued', label: 'submit' },
+    { from: 'queued', to: 'running', label: 'pick' },
+    { from: 'running', to: 'running', label: 'heartbeat' },
+    { from: 'running', to: 'backoff', label: 'transient failure' },
+    { from: 'backoff', to: 'retrying', label: 'timer' },
+    { from: 'retrying', to: 'queued', label: 'requeue' },
+    { from: 'running', to: 'done', label: 'finish' },
+    { from: 'retrying', to: 'failed', label: 'give up' },
+    { from: 'idle', to: 'idle', label: 'poll' },
+  ]);
+  for (const [name, block] of [['views-demo', demo], ['7-state', seven]]) {
+    const g = stateSvgGeometry(renderStateDiagram(block));
+    assert.equal(g.boxes.length, block.states.length, `${name}: one box per state`);
+    assert.equal(g.pills.length, block.transitions.length, `${name}: one pill per transition`);
+    const coords = [...g.segments.flat(2), ...[...g.boxes, ...g.pills].flatMap((r) => [r.x, r.y, r.w, r.h])];
+    assert.ok(g.segments.length >= block.transitions.length && coords.every(Number.isFinite), `${name}: the SVG geometry must parse`);
+    assert.ok(g.pillsAfterBoxes, `${name}: pills must be painted after every box`);
+    for (const [si, seg] of g.segments.entries()) {
+      for (const [bi, box] of g.boxes.entries()) {
+        assert.ok(!segmentEntersBox(seg, box), `${name}: edge segment ${si} ${JSON.stringify(seg)} enters box ${bi}`);
+      }
+    }
+    for (const [pi, pill] of g.pills.entries()) {
+      for (const [bi, box] of g.boxes.entries()) {
+        assert.ok(!overlaps(pill, box), `${name}: pill ${pi} overlaps box ${bi}`);
+      }
+    }
+  }
 });

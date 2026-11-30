@@ -125,6 +125,13 @@ export function checkString(ctx, path, value, { min = 1, max = LIMITS.stringChar
   return true;
 }
 
+// State and transition labels name things in the ledger, the SVG and the Markdown. Bold
+// Markdown cannot carry edge whitespace, and "A" and "A " would read as the same state.
+const EDGE_WHITESPACE_RE = /^[\s\p{Z}]|[\s\p{Z}]$/u;
+function checkNoEdgeWhitespace(ctx, path, value) {
+  if (EDGE_WHITESPACE_RE.test(value)) ctx.error(path, 'pattern', 'must not start or end with whitespace');
+}
+
 export function checkEnum(ctx, path, value, allowed) {
   if (!allowed.includes(value)) ctx.error(path, 'enum', `must be one of ${allowed.join(', ')}`);
 }
@@ -616,6 +623,7 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
               stateIds.add(state.id);
             }
             if (checkString(ctx, `${sp}/label`, state.label, { max: 80 })) {
+              checkNoEdgeWhitespace(ctx, `${sp}/label`, state.label);
               if (stateLabels.has(state.label)) ctx.error(`${sp}/label`, 'duplicate-label', `state label "${state.label}" repeated`);
               stateLabels.add(state.label);
             }
@@ -643,7 +651,7 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
             if (checkString(ctx, `${tp}/to`, t.to, { pattern: ID_PATTERN, max: 64 }) && !stateIds.has(t.to)) {
               ctx.error(`${tp}/to`, 'unknown-ref', `unknown state "${t.to}"`);
             }
-            checkString(ctx, `${tp}/label`, t.label, { max: 120 });
+            if (checkString(ctx, `${tp}/label`, t.label, { max: 120 })) checkNoEdgeWhitespace(ctx, `${tp}/label`, t.label);
             if (fromOk && typeof t.to === 'string' && typeof t.label === 'string') {
               const key = `${t.from}\u0000${t.to}\u0000${t.label}`;
               if (seenTransitions.has(key)) ctx.error(tp, 'duplicate-transition', `transition "${t.from}" -> "${t.to}" (${t.label}) repeated`);

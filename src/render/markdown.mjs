@@ -445,7 +445,8 @@ function blockMarkdown(block, evidence, depth = 3, alternate = false) {
       }
       if (block.kind === 'state') {
         const labelById = new Map(block.states.map((s) => [s.id, s.label]));
-        const statesMd = block.states.map((s) => emphasize('**', `${prose(s.label)}${s.initial ? ' (initial)' : ''}${s.final ? ' (final)' : ''}`)).join(', ');
+        // The markers sit outside the bold, so a label such as "B (final)" cannot fake one.
+        const statesMd = block.states.map((s) => `${emphasize('**', prose(s.label))}${s.initial ? ' (initial)' : ''}${s.final ? ' (final)' : ''}`).join(', ');
         const rows = block.transitions.map((t) => `| ${tableText(labelById.get(t.from) ?? t.from)} | ${tableText(labelById.get(t.to) ?? t.to)} | ${tableText(t.label)} |`).join('\n');
         return `${'#'.repeat(depth)} Diagram: ${heading(block.title)}${anchorDef(anchor.diagram(block))}\n\n${capLine}\n\nStates: ${statesMd}\n\n| From | To | Label |\n| --- | --- | --- |\n${rows}\n`;
       }

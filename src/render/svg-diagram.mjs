@@ -290,122 +290,150 @@ ${edgePillsSvg.join('\n')}
   return `${svg}\n${groupsHtml}`;
 }
 
-// Clip a ray from a box's center toward (dx, dy) at the box boundary, so an edge
-// between two state boxes stops at the rectangle edge regardless of which pair of
-// states it connects (a state diagram's transitions are not limited to neighbors).
-function boxExitPoint(box, dx, dy) {
-  const cx = box.x + box.w / 2;
-  const cy = box.y + box.h / 2;
-  if (dx === 0 && dy === 0) return { x: cx, y: cy };
-  const hw = box.w / 2;
-  const hh = box.h / 2;
-  const scaleX = dx !== 0 ? hw / Math.abs(dx) : Infinity;
-  const scaleY = dy !== 0 ? hh / Math.abs(dy) : Infinity;
-  const scale = Math.min(scaleX, scaleY);
-  return { x: cx + dx * scale, y: cy + dy * scale };
+// State diagram layout (exact; src/site/verify.mjs verifyStateDiagramSvg re-derives it):
+// - States stack in one column, the initial state first, then the others in input order.
+// - The first transition from a state to the state directly below it is a straight
+//   arrow down the column, labelled with a pill in the gap between the two boxes.
+// - Every other transition (self-loops, skips, back edges, parallel edges) runs in a
+//   lane beside the column: forward and self-loops on the right, backward on the left.
+//   Lanes are assigned first-fit in input order, so two edges never share a lane where
+//   their row spans overlap. Such an edge carries its 1-based number in the transition
+//   list (the ledger below the drawing) instead of its full label.
+// Nothing is drawn across a box, and pills are painted last, so no label is hidden.
+export const STATE_LAYOUT = Object.freeze({
+  nodeW: 176, nodeH: 60, gapY: 56, padY: 40, padX: 32, laneMargin: 28, laneGap: 26, minWidth: 560,
+});
+
+export function layoutStateDiagram(block) {
+  const { nodeW, nodeH, gapY, padY, padX, laneMargin, laneGap, minWidth } = STATE_LAYOUT;
+  const initialIndex = block.states.findIndex((s) => s.initial);
+  const order = [block.states[initialIndex], ...block.states.filter((_, i) => i !== initialIndex)];
+  const rowById = new Map(order.map((s, i) => [s.id, i]));
+
+  const straightPairs = new Set();
+  const lanes = { left: [], right: [] };
+  const edges = block.transitions.map((t, index) => {
+    const from = rowById.get(t.from);
+    const to = rowById.get(t.to);
+    const pair = `${from}:${to}`;
+    if (to === from + 1 && !straightPairs.has(pair)) {
+      straightPairs.add(pair);
+      return { index, label: t.label, from, to, route: 'straight' };
+    }
+    const side = to < from ? 'left' : 'right';
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    let lane = 0;
+    while ((lanes[side][lane] ?? []).some((iv) => lo <= iv.hi && iv.lo <= hi)) lane += 1;
+    (lanes[side][lane] ??= []).push({ lo, hi });
+    return { index, label: t.label, from, to, route: side, lane };
+  });
+
+  const nLeft = lanes.left.length;
+  const nRight = lanes.right.length;
+  const leftExtent = nLeft ? laneMargin + (nLeft - 1) * laneGap : 0;
+  const rightExtent = nRight ? laneMargin + (nRight - 1) * laneGap : 0;
+  const contentW = padX * 2 + leftExtent + nodeW + rightExtent;
+  const width = Math.max(minWidth, contentW);
+  const boxX = (width - contentW) / 2 + padX + leftExtent;
+  const n = order.length;
+  const height = padY * 2 + n * nodeH + (n - 1) * gapY;
+  const boxes = order.map((s, i) => ({ state: s, x: boxX, y: padY + i * (nodeH + gapY) }));
+
+  // Ports: each lane edge meets a box side at its own height, spread evenly in input order
+  // (a self-loop takes two ports on its box: out, then in).
+  const ports = new Map();
+  const claim = (row, side, key) => {
+    const k = `${row}:${side}`;
+    if (!ports.has(k)) ports.set(k, []);
+    ports.get(k).push(key);
+  };
+  for (const e of edges) {
+    if (e.route === 'straight') continue;
+    claim(e.from, e.route, `${e.index}:out`);
+    claim(e.to, e.route, `${e.index}:in`);
+  }
+  const portY = (row, side, key) => {
+    const list = ports.get(`${row}:${side}`);
+    return boxes[row].y + (nodeH * (list.indexOf(key) + 1)) / (list.length + 1);
+  };
+  for (const e of edges) {
+    const cx = boxX + nodeW / 2;
+    if (e.route === 'straight') {
+      e.x = cx;
+      e.y1 = boxes[e.from].y + nodeH;
+      e.y2 = boxes[e.to].y;
+      e.pillX = cx;
+      e.pillY = e.y1 + gapY / 2 + 4;
+      continue;
+    }
+    const edgeX = e.route === 'right' ? boxX + nodeW : boxX;
+    e.laneX = e.route === 'right' ? boxX + nodeW + laneMargin + e.lane * laneGap : boxX - laneMargin - e.lane * laneGap;
+    e.edgeX = edgeX;
+    e.y1 = portY(e.from, e.route, `${e.index}:out`);
+    e.y2 = portY(e.to, e.route, `${e.index}:in`);
+    e.pillX = e.laneX;
+    e.pillY = (e.y1 + e.y2) / 2 + 4;
+  }
+  return { width, height, boxX, nodeW, nodeH, boxes, edges };
 }
 
-export function renderStateDiagram(block) {
-  const states = block.states;
-  const n = states.length;
-  const cols = n <= 5 ? n : Math.ceil(n / Math.ceil(n / 4));
-  const rows = Math.ceil(n / cols);
-  const nodeW = 176;
-  const nodeH = 60;
-  const gapX = 70;
-  const gapY = 64;
-  const padX = 48;
-  const padY = 40;
-  const width = padX * 2 + cols * nodeW + (cols - 1) * gapX;
-  const height = padY * 2 + rows * nodeH + (rows - 1) * gapY;
+const px = (v) => Number(v.toFixed(1));
 
-  const coords = states.map((_, i) => {
-    const row = Math.floor(i / cols);
-    const colInRow = i % cols;
-    const col = row % 2 === 0 ? colInRow : cols - 1 - colInRow;
-    return { x: padX + col * (nodeW + gapX), y: padY + row * (nodeH + gapY) };
-  });
-  const boxById = new Map(states.map((s, i) => [s.id, { ...coords[i], w: nodeW, h: nodeH }]));
+export function renderStateDiagram(block) {
+  const { width, height, nodeW, nodeH, boxes, edges } = layoutStateDiagram(block);
+  const states = block.states;
   const labelById = new Map(states.map((s) => [s.id, s.label]));
 
-  const nodesSvg = states.map((s, i) => {
-    const { x, y } = coords[i];
-    const lines = wrapSvgPx(s.label, nodeW - 24, 2, 12);
-    const textStartY = lines.length === 1 ? y + nodeH / 2 + 5 : y + nodeH / 2 - 2;
-    const finalBadge = s.final
-      ? `<rect class="svg-node__pill" x="${x + nodeW - 42}" y="${y + 10}" width="32" height="16" rx="4" />
-  <text class="svg-node__num" x="${x + nodeW - 26}" y="${y + 21}" text-anchor="middle">FIN</text>`
-      : '';
-    return `<g class="svg-node">
-  <rect class="svg-node__box" x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="${s.final ? 28 : 7}" />
-  <rect class="svg-node__accent" x="${x}" y="${y}" width="${nodeW}" height="4" rx="2" />
-  ${finalBadge}
-  ${lines.map((ln, li) => `<text class="svg-node__title" x="${x + nodeW / 2}" y="${textStartY + li * 15}" text-anchor="middle">${escapeHtml(ln)}</text>`).join('\n  ')}
+  const edgesSvg = edges.map((e) => {
+    if (e.route === 'straight') {
+      return `<g class="svg-edge-group">
+  <line class="svg-edge" x1="${px(e.x)}" y1="${px(e.y1)}" x2="${px(e.x)}" y2="${px(e.y2 - 3)}" />
+  <polygon class="svg-arrow" points="${arrowHeadPoints(e.x, e.y2, Math.PI / 2)}" />
+</g>`;
+    }
+    const angle = e.route === 'right' ? Math.PI : 0;
+    return `<g class="svg-edge-group">
+  <path class="svg-edge" d="M ${px(e.edgeX)} ${px(e.y1)} H ${px(e.laneX)} V ${px(e.y2)} H ${px(e.edgeX)}" fill="none" />
+  <polygon class="svg-arrow" points="${arrowHeadPoints(e.edgeX, e.y2, angle)}" />
 </g>`;
   });
 
-  const initial = states.find((s) => s.initial);
-  const initBox = boxById.get(initial.id);
-  const initX = initBox.x + initBox.w / 2;
-  const initMarker = `<circle class="svg-msg__origin" cx="${initX}" cy="${initBox.y - 28}" r="4" />
-<line class="svg-edge" x1="${initX}" y1="${initBox.y - 24}" x2="${initX}" y2="${initBox.y - 3}" />
-<polygon class="svg-arrow" points="${arrowHeadPoints(initX, initBox.y, Math.PI / 2)}" />`;
-
-  const placedPills = [];
-  const edgePathsSvg = [];
-  const edgePillsSvg = [];
-
-  const placePill = (rawX, rawY, text) => {
-    const pw = Math.max(48, estSvgPx(text, 10, { mono: true }) + 16);
-    const clampedX = Math.max(pw / 2 + 8, Math.min(width - pw / 2 - 8, rawX));
-    let py = rawY;
-    while (placedPills.some((prev) => Math.abs(prev.y - py) < 17 && Math.abs(prev.x - clampedX) < (prev.w + pw) / 2 + 6)) {
-      py += 18;
-    }
-    placedPills.push({ x: clampedX, y: py, w: pw });
-    edgePillsSvg.push(`<g class="svg-edge-label-group">
-  <rect class="svg-edge-pill" x="${(clampedX - pw / 2).toFixed(1)}" y="${(py - 11).toFixed(1)}" width="${pw.toFixed(1)}" height="16" rx="4" />
-  <text class="svg-edge-label" x="${clampedX.toFixed(1)}" y="${py.toFixed(1)}" text-anchor="middle">${escapeHtml(text)}</text>
-</g>`);
-  };
-
-  block.transitions.forEach((t) => {
-    const a = boxById.get(t.from);
-    const b = boxById.get(t.to);
-    const text = clampSvgPx(t.label, 155, 10, { mono: true });
-    if (t.from === t.to) {
-      const topY = a.y;
-      const x1 = a.x + a.w / 2 - 18;
-      const x2 = a.x + a.w / 2 + 18;
-      const loopY = topY - 30;
-      edgePathsSvg.push(`<g class="svg-edge-group">
-  <path class="svg-edge" d="M ${x1} ${topY} C ${x1} ${loopY}, ${x2} ${loopY}, ${x2} ${topY}" fill="none" />
-  <polygon class="svg-arrow" points="${arrowHeadPoints(x2, topY, Math.PI / 2)}" />
-</g>`);
-      placePill((x1 + x2) / 2, loopY + 4, text);
-      return;
-    }
-    const cxA = a.x + a.w / 2;
-    const cyA = a.y + a.h / 2;
-    const cxB = b.x + b.w / 2;
-    const cyB = b.y + b.h / 2;
-    const dx = cxB - cxA;
-    const dy = cyB - cyA;
-    const start = boxExitPoint(a, dx, dy);
-    const end = boxExitPoint(b, -dx, -dy);
-    const angle = Math.atan2(end.y - start.y, end.x - start.x);
-    edgePathsSvg.push(`<g class="svg-edge-group">
-  <line class="svg-edge" x1="${start.x.toFixed(1)}" y1="${start.y.toFixed(1)}" x2="${end.x.toFixed(1)}" y2="${end.y.toFixed(1)}" />
-  <polygon class="svg-arrow" points="${arrowHeadPoints(end.x, end.y, angle)}" />
-</g>`);
-    placePill((start.x + end.x) / 2, (start.y + end.y) / 2 - 6, text);
+  const nodesSvg = boxes.map(({ state: s, x, y }) => {
+    const lines = wrapSvgPx(s.label, nodeW - 24, 2, 12);
+    const textStartY = lines.length === 1 ? y + nodeH / 2 + 5 : y + nodeH / 2 - 2;
+    const finalBadge = s.final
+      ? `<rect class="svg-node__pill" x="${px(x + nodeW - 42)}" y="${px(y + 10)}" width="32" height="16" rx="4" />
+  <text class="svg-node__num" x="${px(x + nodeW - 26)}" y="${px(y + 21)}" text-anchor="middle">FIN</text>
+  `
+      : '';
+    return `<g class="svg-node">
+  <rect class="svg-node__box" x="${px(x)}" y="${px(y)}" width="${nodeW}" height="${nodeH}" rx="${s.final ? 28 : 7}" />
+  <rect class="svg-node__accent" x="${px(x)}" y="${px(y)}" width="${nodeW}" height="4" rx="2" />
+  ${finalBadge}${lines.map((ln, li) => `<text class="svg-node__title" x="${px(x + nodeW / 2)}" y="${px(textStartY + li * 15)}" text-anchor="middle">${escapeHtml(ln)}</text>`).join('\n  ')}
+</g>`;
   });
 
+  const pillsSvg = edges.map((e) => {
+    const text = e.route === 'straight' ? clampSvgPx(e.label, 155, 10, { mono: true }) : String(e.index + 1);
+    const pw = e.route === 'straight' ? Math.max(48, estSvgPx(text, 10, { mono: true }) + 16) : Math.max(20, estSvgPx(text, 10, { mono: true }) + 10);
+    return `<g class="svg-edge-label-group">
+  <rect class="svg-edge-pill" x="${px(e.pillX - pw / 2)}" y="${px(e.pillY - 11)}" width="${px(pw)}" height="16" rx="4" />
+  <text class="svg-edge-label" x="${px(e.pillX)}" y="${px(e.pillY)}" text-anchor="middle">${escapeHtml(text)}</text>
+</g>`;
+  });
+
+  const top = boxes[0];
+  const initX = top.x + nodeW / 2;
+  const initMarker = `<circle class="svg-msg__origin" cx="${px(initX)}" cy="${px(top.y - 28)}" r="4" />
+<line class="svg-edge" x1="${px(initX)}" y1="${px(top.y - 24)}" x2="${px(initX)}" y2="${px(top.y - 3)}" />
+<polygon class="svg-arrow" points="${arrowHeadPoints(initX, top.y, Math.PI / 2)}" />`;
+
   const svg = `<div class="diagram-canvas">
-<svg class="svg-graphic svg-graphic--state" viewBox="0 0 ${width} ${height}" aria-hidden="true" focusable="false">
-${edgePathsSvg.join('\n')}
-${edgePillsSvg.join('\n')}
+<svg class="svg-graphic svg-graphic--state" viewBox="0 0 ${px(width)} ${px(height)}" aria-hidden="true" focusable="false">
+${edgesSvg.join('\n')}
 ${nodesSvg.join('\n')}
+${pillsSvg.join('\n')}
 ${initMarker}
 </svg>
 </div>`;
