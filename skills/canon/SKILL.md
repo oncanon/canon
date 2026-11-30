@@ -90,8 +90,10 @@ packet, refuses unless its source digest matches, and records `manifest.report.r
 
 A policy/1 packet does not carry its source, so `canon verify` alone cannot tell whether its page and
 `report.md` say the source's words. `canon verify <packet> --source <report.json>` rebuilds the packet
-from that source and requires every file to be byte-identical. It exits non-zero when the source is not
-the packet's source or any file differs. A policy/2 packet needs no `--source`: verify always rebuilds it.
+from that source, with the fonts canon ships, and requires every file to be byte-identical. It exits
+non-zero when the source is not the packet's source, the packet embeds other fonts, or any file
+differs. A policy/2 packet always rebuilds from the source it carries; with `--source` it must also be
+the given source's packet, so `--source` can run on every packet in a store.
 
 ## 5. Output Contract
 

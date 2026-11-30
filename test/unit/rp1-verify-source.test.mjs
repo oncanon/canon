@@ -4,12 +4,13 @@
 // (inventory, content ID, checksums) so the plain verify passes, and the test requires that only
 // the rebuild from the given source refuses it. The red controls RV126-RV130 disable each part.
 import assert from 'node:assert/strict';
-import { cp, readFile, writeFile } from 'node:fs/promises';
+import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 import test from 'node:test';
-import { buildPacket, loadRenderInputs } from '../../src/packet/build.mjs';
-import { reproducePolicy1Packet, verifyPacketFull, verifyPacketWithSource } from '../../src/packet/reproduce.mjs';
+import { assemblePacket, buildPacket, loadRenderInputs } from '../../src/packet/build.mjs';
+import { reproduceFromSource, verifyPacketFull, verifyPacketWithSource } from '../../src/packet/reproduce.mjs';
+import { sha256Hex } from '../../src/hash.mjs';
 import { TOOL } from '../../src/policy.mjs';
 import { FIXTURE, REPO, resealBundle, runCli, tempDir } from '../helpers.mjs';
 
@@ -78,19 +79,63 @@ test('[RV-SRC] a packet sealed by another canon version rebuilds with its record
   assert.equal(r.ok, true, fmt(r.errors));
 });
 
+// A font swapped for other bytes and resealed (new font asset name, its @font-face url, new
+// stylesheet asset name, the page's href). Policy/1 verify does not read font contents, and a
+// crafted font can show other glyphs than the page's characters, so --source must refuse it.
+test('[RV-SRC] a resealed packet that embeds another font passes verify and fails --source', async (t) => {
+  const dir = join(await tempDir(t, 'canon-rv-src-font'), 'p');
+  await cp(await build(t), dir, { recursive: true });
+  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
+  const font = manifest.files.find((f) => f.path.endsWith('.woff2')).path;
+  const css = manifest.files.find((f) => f.path.endsWith('.css')).path;
+  const bytes = Buffer.concat([await readFile(join(dir, font)), Buffer.from([0])]);
+  const swapped = `assets/${sha256Hex(bytes)}.woff2`;
+  await writeFile(join(dir, swapped), bytes);
+  await rm(join(dir, font));
+  const sheet = (await readFile(join(dir, css), 'utf8')).replace(font.slice('assets/'.length), swapped.slice('assets/'.length));
+  const newCss = `assets/${sha256Hex(Buffer.from(sheet))}.css`;
+  await writeFile(join(dir, newCss), sheet);
+  await rm(join(dir, css));
+  const page = await readFile(join(dir, 'index.html'), 'utf8');
+  assert.ok(page.includes(css));
+  await writeFile(join(dir, 'index.html'), page.replaceAll(css, newCss));
+  const renamed = { [font]: swapped, [css]: newCss };
+  manifest.files = manifest.files.map((f) => ({ ...f, path: renamed[f.path] ?? f.path })).sort((a, b) => (a.path < b.path ? -1 : 1));
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest));
+  await resealBundle(dir);
+  assert.equal((await verifyPacketFull(dir)).ok, true, fmt((await verifyPacketFull(dir)).errors));
+  const r = await verifyPacketWithSource(dir, FIXTURE);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.errors.map((e) => e.path), [newCss], fmt(r.errors));
+  assert.match(r.errors[0].message, /carries other fonts/);
+});
+
+// The recorded tool a reproduction passes is held to the policy/2 build-metadata rules, so
+// no manifest.build value reaches index.html unchecked.
+test('[RV-SRC] a recorded render-policy/1 tool with an invalid version is refused before rendering', async () => {
+  const inputs = await loadRenderInputs(P1);
+  const report = JSON.parse(await readFile(FIXTURE, 'utf8'));
+  assert.throws(
+    () => assemblePacket(report, { evidenceBytes: new Map(), ...inputs, renderPolicy: P1, tool: { ...TOOL, version: '1.0.0<b>' } }),
+    (err) => err.code === 'build-metadata',
+  );
+});
+
 test('[RV-SRC] a source that is not the packet\'s source is refused by its digest', async (t) => {
-  const r = await reproducePolicy1Packet(await build(t), await readFile(SOURCES[1]), { label: 'views-demo' });
+  const r = await reproduceFromSource(await build(t), await readFile(SOURCES[1]), { label: 'views-demo' });
   assert.equal(r.ok, false);
   assert.deepEqual(r.errors.map((e) => e.path), ['manifest.json#/report/sourceSha256'], fmt(r.errors));
   assert.match(r.errors[0].message, /views-demo is not this packet's source/);
 });
 
-test('[RV-SRC] --source refuses a render-policy/2 packet, and is refused together with --reissue-of', async (t) => {
+test('[RV-SRC] --source checks a render-policy/2 packet by its source digest, and is refused together with --reissue-of', async (t) => {
   const p2 = join(await tempDir(t, 'canon-rv-src-p2'), 'p');
   await buildPacket({ reportPath: FIXTURE, outDir: p2, renderPolicy: 'render-policy/2' });
-  const r = await verifyPacketWithSource(p2, FIXTURE);
-  assert.equal(r.ok, false);
-  assert.deepEqual(r.errors.map((e) => e.path), ['manifest.json#/build/renderPolicy'], fmt(r.errors));
+  const own = await verifyPacketWithSource(p2, FIXTURE);
+  assert.equal(own.ok, true, fmt(own.errors));
+  const other = await verifyPacketWithSource(p2, SOURCES[1]);
+  assert.equal(other.ok, false);
+  assert.deepEqual(other.errors.map((e) => e.path), ['manifest.json#/report/sourceSha256'], fmt(other.errors));
   const both = runCli(['verify', p2, '--source', FIXTURE, '--reissue-of', p2]);
   assert.equal(both.status, 2, both.stderr);
   assert.match(both.stderr, /--source and --reissue-of are separate checks/);

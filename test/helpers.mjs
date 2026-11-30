@@ -40,9 +40,9 @@ export function sha256(bytes) {
 //
 // render-policy/1 reads TOOL (name/version/securityPolicy) from policy.mjs at import time
 // and bakes TOOL.version into index.html (the generator meta tag and the "Sealed by Canon"
-// line); only reproduction (`canon verify --source`) passes a recorded `tool` instead. So patching a built
-// manifest's build.version field by hand is not enough to reproduce a past version's content
-// ID: the rendered HTML bytes, not only the manifest, changed. The only faithful rebuild is
+// line); only reproduction (`canon verify --source`) passes a recorded `tool` instead. So
+// patching a built manifest's build.version field by hand is not enough to reproduce a past
+// version's content ID: the rendered HTML bytes, not only the manifest, changed. The only faithful rebuild is
 // to actually run the renderer under that version. The patch lives on a private temporary
 // copy, never the shared tree (AGENTS.md: mutation experiments run on copies, run
 // sequentially), and is torn down with the temp directory.

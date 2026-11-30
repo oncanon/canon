@@ -9,7 +9,7 @@ import { lstat, mkdir, open, readFile, realpath, rename, writeFile } from 'node:
 import { dirname, join, resolve } from 'node:path';
 import { canonicalBytes } from '../canonical-json.mjs';
 import { contentIdFromIdentityBytes, sha256Hex } from '../hash.mjs';
-import { AGENT_ENTRY, CHECKSUMS_SCHEMA, EVIDENCE_MEDIA, LIMITS, PACKET_MEDIA, PACKET_SCHEMA, DEFAULT_RENDER_POLICY, RENDER_POLICIES, RENDER_POLICY_2, SECURITY_POLICIES, TOOL } from '../policy.mjs';
+import { AGENT_ENTRY, CHECKSUMS_SCHEMA, EVIDENCE_MEDIA, LIMITS, PACKET_MEDIA, PACKET_SCHEMA, DEFAULT_RENDER_POLICY, RENDER_POLICIES, RENDER_POLICY_1, RENDER_POLICY_2, SECURITY_POLICIES, TOOL } from '../policy.mjs';
 import { lintReport } from '../report/lint.mjs';
 import { parseReportText, validateReport } from '../report/validate.mjs';
 import { renderIndexHtml } from '../render/html.mjs';
@@ -230,17 +230,8 @@ export function assemblePacket(report, { evidenceBytes, stylesheetBytes, fontAss
     files.set(path, { path, bytes, role });
   };
 
-  const fontFaces = [];
-  for (const font of fontAssets) {
-    const sha = sha256Hex(font.bytes);
-    const href = `assets/${sha}.woff2`;
-    addFile(href, font.bytes, 'asset');
-    fontFaces.push(`@font-face{font-family:${JSON.stringify(font.family)};src:url(${JSON.stringify(`./${sha}.woff2`)}) format("woff2");font-style:${font.style};font-weight:${font.weight};font-display:swap}`);
-  }
-  const packetStylesheet = Buffer.concat([
-    Buffer.from(fontFaces.length ? `${fontFaces.join('\n')}\n` : '', 'utf8'),
-    stylesheetBytes,
-  ]);
+  for (const font of fontAssets) addFile(`assets/${sha256Hex(font.bytes)}.woff2`, font.bytes, 'asset');
+  const packetStylesheet = Buffer.concat([fontFacePrefix(fontAssets), stylesheetBytes]);
   const cssSha = sha256Hex(packetStylesheet);
   const stylesheetHref = `assets/${cssSha}.css`;
   addFile(stylesheetHref, packetStylesheet, 'asset');
@@ -455,6 +446,21 @@ function readLockups(marksDir) {
 
 export async function loadRenderInputs(renderPolicy, { marksDir = DEFAULT_MARKS_DIR } = {}) {
   return readRenderInputs(renderPolicy, { marksDir });
+}
+
+// The @font-face lines a packet stylesheet starts with: one per font asset, in build order,
+// each naming the asset by its SHA-256. assemblePacket writes them; `canon verify --source`
+// reads a render-policy/1 stylesheet back past them.
+export function fontFacePrefix(fontAssets) {
+  const lines = fontAssets.map((font) => `@font-face{font-family:${JSON.stringify(font.family)};src:url(${JSON.stringify(`./${sha256Hex(font.bytes)}.woff2`)}) format("woff2");font-style:${font.style};font-weight:${font.weight};font-display:swap}\n`);
+  return Buffer.from(lines.join(''), 'utf8');
+}
+
+// The fonts every render-policy/1 build embeds. A policy/1 build may override the
+// stylesheet but never the fonts, and they are the same bytes in every release, so
+// `canon verify --source` rebuilds from these, not from the fonts the packet carries.
+export function policy1ReproductionFonts() {
+  return readRenderInputs(RENDER_POLICY_1).fontAssets;
 }
 
 // Exactly the renderer inputs reproduction rebuilds a render-policy/2 packet from: the

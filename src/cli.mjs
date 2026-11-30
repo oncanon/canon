@@ -173,7 +173,7 @@ async function cmdVerify(args) {
   if (positionals.length !== 1) usage('verify needs <packet-dir>');
   if (values.source !== undefined && values['reissue-of'] !== undefined) usage('--source and --reissue-of are separate checks; give one');
   if (values.source !== undefined) {
-    // A render-policy/1 packet carries no source; rebuild it from this one and compare.
+    // Check the packet against this source; a render-policy/1 packet is rebuilt from it.
     if (!values.source) usage('--source needs <report.json>');
     const result = await verifyPacketWithSource(resolve(positionals[0]), resolve(values.source));
     if (values.json) print(result);

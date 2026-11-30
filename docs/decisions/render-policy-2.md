@@ -314,10 +314,19 @@ Components follow BRIEF §2 and §3:
     with the override, therefore keeps that weakness, and an alias may still point at it. The gate
     stops new policy/1 packets from entering a store silently; it does not make old ones trustworthy.
     Since 2026-11-30, `canon verify <packet> --source <report.json>` closes this for one packet whose
-    source is at hand. It rebuilds the packet from that source, with the packet's own stylesheet,
-    fonts and recorded `manifest.build` tool, and requires every file and the manifest identity to be
-    byte-identical. It is opt-in, adds no rule to `src/packet/verify.mjs` and changes no content ID,
-    so the freeze holds. A policy/1 packet whose source is lost keeps the weakness.
+    source is at hand. The source's canonical SHA-256 must equal `manifest.report.sourceSha256`. The
+    packet is then rebuilt from that source, with the packet's own stylesheet (policy/1 allows an
+    override), the fonts canon ships for policy/1 (a build cannot override them, and they are the
+    same bytes in every release) and the recorded `manifest.build` tool, and every file and the
+    manifest identity must be byte-identical. A packet that embeds other fonts is refused, because a
+    crafted font can show other glyphs than the page's characters. The check is opt-in, adds no rule
+    to `src/packet/verify.mjs` and changes no content ID, so the freeze holds. A policy/1 packet whose
+    source is lost keeps the weakness. Two limits stay:
+    - The stylesheet is the packet's own, held only to the policy/1 CSS rules, so a stylesheet that
+      those rules allow passes.
+    - `manifest.build.version` is replayed, not proven. The check shows that the page is the render
+      of the source by the recorded version's renderer as this canon has it; it does not show which
+      canon sealed the packet.
   - The gate is a guardrail for the operator, not a boundary against the operator. Anyone who can run
     the CLI can pass the override, and the receipt records that they did.
   - Provider stores (the Cloudflare worker, AWS) do not verify, so the protocol's check is their only
