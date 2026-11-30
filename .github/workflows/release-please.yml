@@ -70,9 +70,14 @@ jobs:
           REPO: ${{ github.repository }}
         run: .github/scripts/release-pr-merge-ref.sh
 
+  # An if: without a status function also requires every job above it in the chain to succeed.
+  # release is skipped when no release is created, so without always() this job is skipped too
+  # (seen on PR #17: find-release-pr set found=true and this job was skipped).
   test-release-pr:
     needs: find-release-pr
-    if: needs.find-release-pr.outputs.found == 'true'
+    if: >-
+      always() && needs.find-release-pr.result == 'success' &&
+      needs.find-release-pr.outputs.found == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/test.yml
