@@ -7,7 +7,8 @@ import { escapeAttr, escapeHtml } from './escape.mjs';
 import { renderEvidencePreview } from './evidence-preview.mjs';
 import { classifyDiffLine, highlightLines } from './highlight.mjs';
 import { renderBarChartBody, renderComparisonChartBody, renderQuantilesChartBody } from './svg-chart.mjs';
-import { renderFlowDiagram, renderSequenceDiagram, renderTopologyDiagram } from './svg-diagram.mjs';
+import { renderFlowDiagram, renderSequenceDiagram, renderStateDiagram, renderTopologyDiagram } from './svg-diagram.mjs';
+import { renderTreeAscii } from './tree-ascii.mjs';
 
 const SEVERITY_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
 const CONFIDENCE_LABEL = { proven: 'Proven', recommended: 'Recommended', defect: 'Defect', open: 'Open' };
@@ -30,7 +31,7 @@ const EARS_LABEL = {
   unwanted: 'Unwanted behavior',
   optional: 'Optional feature',
 };
-const LANGUAGE_LABEL = { typescript: 'TypeScript', javascript: 'JavaScript', json: 'JSON', shell: 'Shell', yaml: 'YAML', text: 'Text' };
+const LANGUAGE_LABEL = { typescript: 'TypeScript', javascript: 'JavaScript', json: 'JSON', shell: 'Shell', yaml: 'YAML', text: 'Text', pseudocode: 'Pseudocode' };
 const STATUS_LABEL = { draft: 'Draft', proposed: 'Proposed', final: 'Final' };
 
 const RFC2119_RE = /\b(MUST NOT|SHALL NOT|SHOULD NOT|NOT RECOMMENDED|MUST|REQUIRED|SHALL|SHOULD|RECOMMENDED|MAY|OPTIONAL)\b/g;
@@ -300,13 +301,31 @@ function renderDiagram(block, ctx) {
     ? renderTopologyDiagram(block)
     : block.kind === 'sequence'
       ? renderSequenceDiagram(block)
-      : renderFlowDiagram(block);
+      : block.kind === 'state'
+        ? renderStateDiagram(block)
+        : renderFlowDiagram(block);
   const ev = block.evidence
     ? `<div class="support"><span class="field-label" id="${escapeAttr(figId)}-ev">Evidence</span><ul class="ev-refs" aria-labelledby="${escapeAttr(figId)}-ev">${evidenceRefs(ctx, block.evidence, blockFrom)}</ul></div>`
     : '';
   return `<figure class="figure diagram diagram--${escapeAttr(block.kind)}" id="${escapeAttr(figId)}" aria-labelledby="${escapeAttr(figId)}-t">
 <figcaption><strong id="${escapeAttr(figId)}-t">${escapeHtml(block.title)}</strong><span>${inline(ctx, block.caption, blockFrom)}</span></figcaption>
 ${body}
+${ev}
+</figure>`;
+}
+
+function renderTree(block, ctx) {
+  const figId = ANCHOR.tree(block);
+  const titleId = `${figId}-t`;
+  const blockFrom = { anchor: figId, label: block.title };
+  const captionHtml = block.caption ? `<span>${inline(ctx, block.caption, blockFrom)}</span>` : '';
+  const body = escapeHtml(renderTreeAscii(block));
+  const ev = block.evidence
+    ? `<div class="support"><span class="field-label" id="${escapeAttr(figId)}-ev">Evidence</span><ul class="ev-refs" aria-labelledby="${escapeAttr(figId)}-ev">${evidenceRefs(ctx, block.evidence, blockFrom)}</ul></div>`
+    : '';
+  return `<figure class="figure tree tree--${escapeAttr(block.kind)}" id="${escapeAttr(figId)}" aria-labelledby="${escapeAttr(titleId)}">
+<figcaption><strong id="${escapeAttr(titleId)}">${escapeHtml(block.title)}</strong>${captionHtml}</figcaption>
+<div class="code__scroll" tabindex="0" role="region" aria-labelledby="${escapeAttr(titleId)}"><pre><code>${body}</code></pre></div>
 ${ev}
 </figure>`;
 }
@@ -336,6 +355,7 @@ export function renderBlock(block, ctx, from) {
     case 'table': return renderTable(block, ctx, from);
     case 'chart': return renderChart(block, ctx);
     case 'diagram': return renderDiagram(block, ctx);
+    case 'tree': return renderTree(block, ctx);
     case 'metrics': return renderMetrics(block, ctx);
     default: throw new Error(`unreachable: validated block type ${block.type}`);
   }

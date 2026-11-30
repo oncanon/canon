@@ -2586,6 +2586,7 @@ const CODE_LANG_BY_LABEL = Object.freeze({
   Shell: 'shell',
   YAML: 'yaml',
   Text: 'text',
+  Pseudocode: 'pseudocode',
 });
 const VERIF_BAND_LABELS = ['Code check', 'Judgment', 'Human review', 'Needs review'];
 const EARS_LABELS_SET = new Set(['Ubiquitous', 'Event-driven', 'State-driven', 'Unwanted behavior', 'Optional feature']);
@@ -2713,6 +2714,22 @@ function extractCodeLinesFromScrollHtml(scrollEl, expectedCodeId = null) {
     lines.push(fullElementText(ln));
   }
   return lines;
+}
+
+// A tree block's <pre><code> has no per-line spans (src/render/tree-ascii.mjs renders
+// plain escaped text, not line-numbered code), so its body is one undivided text node.
+function extractPlainCodeScrollHtml(scrollEl) {
+  if (!scrollEl || scrollEl.tag !== 'div' || !scrollEl.classes.has('code__scroll') || isHiddenEl(scrollEl)
+    || !isWhitespaceOnly(scrollEl.ownText) || scrollEl.children.length !== 1) {
+    return null;
+  }
+  const pre = scrollEl.children[0];
+  if (pre.tag !== 'pre' || pre.classes.size !== 0 || isHiddenEl(pre) || !isWhitespaceOnly(pre.ownText) || pre.children.length !== 1) {
+    return null;
+  }
+  const code = pre.children[0];
+  if (code.tag !== 'code' || code.classes.size !== 0 || isHiddenEl(code) || code.children.length !== 0) return null;
+  return decodeHtmlAttr(code.ownText).split('\n');
 }
 
 function formatChartNumLocal(value) {
@@ -3293,6 +3310,164 @@ function verifyTopologyDiagramSvg(svgEl, groupsMeta, edgesMeta) {
       || !isLeafSvgEl(pillG.children[1], 'text:svg-edge-label', { x: pill.clampedLabelX.toFixed(1), y: pill.py.toFixed(1), 'text-anchor': 'middle' }, pill.text)) {
       return false;
     }
+  }
+  return idx === svgEl.children.length;
+}
+
+// Independent re-derivation of src/render/svg-diagram.mjs renderStateDiagram. States stack
+// in one column, the initial state first and the rest in ledger order. A transition to the
+// next row down (first one per pair) is a straight arrow with its full label; every other
+// transition runs in a side lane (backward on the left, forward and self-loops on the
+// right), first-fit by overlapping row span, and carries its 1-based ledger number. Every
+// edge, node box, badge, title line, pill and the initial marker must sit exactly there.
+// State labels are unique (validator rule duplicate-label), so the ledger maps each
+// transition to one pair of boxes.
+function verifyStateDiagramSvg(svgEl, statesMeta, edgesMeta) {
+  const n = statesMeta.length;
+  if (n < 1 || n > 24 || edgesMeta.length < 1 || edgesMeta.length > 48) return false;
+  if (statesMeta.filter((st) => st.initial).length !== 1) return false;
+  const labels = statesMeta.map((st) => st.label);
+  if (new Set(labels).size !== labels.length) return false;
+  const r1 = (v) => String(Number(v.toFixed(1)));
+  const nodeW = 176;
+  const nodeH = 60;
+  const gapY = 56;
+  const padY = 40;
+  const padX = 32;
+  const laneMargin = 28;
+  const laneGap = 26;
+  const minWidth = 560;
+  const portGap = 12;
+
+  const initial = statesMeta.find((st) => st.initial);
+  const column = [initial, ...statesMeta.filter((st) => st !== initial)];
+  const rowOf = new Map(column.map((st, i) => [st.label, i]));
+  const routes = [];
+  const usedStraight = new Set();
+  const laneSpans = { left: [], right: [] };
+  for (const [index, edge] of edgesMeta.entries()) {
+    if (!rowOf.has(edge.fromLbl) || !rowOf.has(edge.toLbl)) return false;
+    const from = rowOf.get(edge.fromLbl);
+    const to = rowOf.get(edge.toLbl);
+    if (to - from === 1 && !usedStraight.has(from)) {
+      usedStraight.add(from);
+      routes.push({ index, from, to, side: null, label: edge.label });
+      continue;
+    }
+    const side = to < from ? 'left' : 'right';
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    const spans = laneSpans[side];
+    let lane = 0;
+    while (lane < spans.length && spans[lane].some(([a, b]) => !(hi < a || b < lo))) lane += 1;
+    if (lane === spans.length) spans.push([]);
+    spans[lane].push([lo, hi]);
+    routes.push({ index, from, to, side, lane, label: edge.label });
+  }
+  const sideExtent = (count) => (count === 0 ? 0 : laneMargin + laneGap * (count - 1));
+  const leftW = sideExtent(laneSpans.left.length);
+  const rightW = sideExtent(laneSpans.right.length);
+  const contentW = leftW + nodeW + rightW + 2 * padX;
+  const width = contentW > minWidth ? contentW : minWidth;
+  const left = (width - contentW) / 2 + padX + leftW;
+  const right = left + nodeW;
+  const mid = left + nodeW / 2;
+
+  // Port heights: per box side, lane endpoints in ledger order (out before in). A box is
+  // nodeH tall, or taller when a side's ports need portGap each.
+  const sidePorts = new Map();
+  const portKey = (row, side) => `${side}@${row}`;
+  for (const rt of routes) {
+    if (!rt.side) continue;
+    for (const [row, tag] of [[rt.from, 'o'], [rt.to, 'i']]) {
+      const k = portKey(row, rt.side);
+      sidePorts.set(k, [...(sidePorts.get(k) ?? []), `${rt.index}${tag}`]);
+    }
+  }
+  const rowH = column.map((_, row) => {
+    const busiest = Math.max(...['left', 'right'].map((side) => (sidePorts.get(portKey(row, side)) ?? []).length));
+    return (busiest + 1) * portGap > nodeH ? (busiest + 1) * portGap : nodeH;
+  });
+  const rowTop = [];
+  for (let row = 0, acc = padY; row < n; row += 1) {
+    rowTop.push(acc);
+    acc += rowH[row] + gapY;
+  }
+  const top = (row) => rowTop[row];
+  const height = 2 * padY + rowH.reduce((sum, h) => sum + h, 0) + (n - 1) * gapY;
+  if (!isSvgRootEl(svgEl, 'svg:svg-graphic,svg-graphic--state', `0 0 ${r1(width)} ${r1(height)}`)) return false;
+  const portAt = (row, side, tag) => {
+    const list = sidePorts.get(portKey(row, side));
+    return top(row) + ((list.indexOf(tag) + 1) * rowH[row]) / (list.length + 1);
+  };
+
+  let idx = 0;
+  const pills = [];
+  for (const rt of routes) {
+    const g = svgEl.children[idx++];
+    if (!isSvgGroupEl(g, 'g:svg-edge-group', 2)) return false;
+    if (!rt.side) {
+      const ya = top(rt.from) + rowH[rt.from];
+      const yb = top(rt.to);
+      if (!isLeafSvgEl(g.children[0], 'line:svg-edge', { x1: r1(mid), y1: r1(ya), x2: r1(mid), y2: r1(yb - 3) })
+        || !isLeafSvgEl(g.children[1], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(mid, yb, Math.PI / 2) })) {
+        return false;
+      }
+      const text = clampSvgLabelText(rt.label, 155, 10, true);
+      pills.push({ x: mid, y: ya + gapY / 2 + 4, w: Math.max(48, estSvgPxLocal(text, 10, true) + 16), text });
+      continue;
+    }
+    const onRight = rt.side === 'right';
+    const boxEdge = onRight ? right : left;
+    const laneX = onRight ? right + laneMargin + rt.lane * laneGap : left - laneMargin - rt.lane * laneGap;
+    const ya = portAt(rt.from, rt.side, `${rt.index}o`);
+    const yb = portAt(rt.to, rt.side, `${rt.index}i`);
+    if (!isLeafSvgEl(g.children[0], 'path:svg-edge', { d: `M ${r1(boxEdge)} ${r1(ya)} H ${r1(laneX)} V ${r1(yb)} H ${r1(boxEdge)}`, fill: 'none' })
+      || !isLeafSvgEl(g.children[1], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(boxEdge, yb, onRight ? Math.PI : 0) })) {
+      return false;
+    }
+    const text = String(rt.index + 1);
+    pills.push({ x: laneX, y: (ya + yb) / 2 + 4, w: Math.max(20, estSvgPxLocal(text, 10, true) + 10), text });
+  }
+
+  for (const [row, st] of column.entries()) {
+    const x = left;
+    const y = top(row);
+    const boxH = rowH[row];
+    const lines = wrapSvgPxLocal(st.label, nodeW - 24, 2, 12, false);
+    const textStartY = lines.length === 1 ? y + boxH / 2 + 5 : y + boxH / 2 - 2;
+    const badgeCount = st.final ? 2 : 0;
+    const nodeG = svgEl.children[idx++];
+    if (!isSvgGroupEl(nodeG, 'g:svg-node', 2 + badgeCount + lines.length)
+      || !isLeafSvgEl(nodeG.children[0], 'rect:svg-node__box', { x: r1(x), y: r1(y), width: nodeW, height: boxH, rx: st.final ? 28 : 7 })
+      || !isLeafSvgEl(nodeG.children[1], 'rect:svg-node__accent', { x: r1(x), y: r1(y), width: nodeW, height: 4, rx: 2 })) {
+      return false;
+    }
+    if (st.final && (!isLeafSvgEl(nodeG.children[2], 'rect:svg-node__pill', { x: r1(x + nodeW - 42), y: r1(y + 10), width: 32, height: 16, rx: 4 })
+      || !isLeafSvgEl(nodeG.children[3], 'text:svg-node__num', { x: r1(x + nodeW - 26), y: r1(y + 21), 'text-anchor': 'middle' }, 'FIN'))) {
+      return false;
+    }
+    for (let li = 0; li < lines.length; li += 1) {
+      if (!isLeafSvgEl(nodeG.children[2 + badgeCount + li], 'text:svg-node__title', { x: r1(mid), y: r1(textStartY + li * 15), 'text-anchor': 'middle' }, lines[li])) {
+        return false;
+      }
+    }
+  }
+
+  for (const pill of pills) {
+    const pillG = svgEl.children[idx++];
+    if (!isSvgGroupEl(pillG, 'g:svg-edge-label-group', 2)
+      || !isLeafSvgEl(pillG.children[0], 'rect:svg-edge-pill', { x: r1(pill.x - pill.w / 2), y: r1(pill.y - 11), width: r1(pill.w), height: 16, rx: 4 })
+      || !isLeafSvgEl(pillG.children[1], 'text:svg-edge-label', { x: r1(pill.x), y: r1(pill.y), 'text-anchor': 'middle' }, pill.text)) {
+      return false;
+    }
+  }
+
+  const y0 = top(0);
+  if (!isLeafSvgEl(svgEl.children[idx++], 'circle:svg-msg__origin', { cx: r1(mid), cy: r1(y0 - 28), r: 4 })
+    || !isLeafSvgEl(svgEl.children[idx++], 'line:svg-edge', { x1: r1(mid), y1: r1(y0 - 24), x2: r1(mid), y2: r1(y0 - 3) })
+    || !isLeafSvgEl(svgEl.children[idx++], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(mid, y0, Math.PI / 2) })) {
+    return false;
   }
   return idx === svgEl.children.length;
 }
@@ -4241,7 +4416,7 @@ function extractItemBlockHtml(el, page, pagePath, manifest, strictParity, { deta
       return { type: 'diagram', kind: 'flow', anchor: el.id, title, capInfo, steps, evLabels: null };
     }
 
-    const kind = el.classes.has('diagram--topology') ? 'topology' : el.classes.has('diagram--sequence') ? 'sequence' : el.classes.has('diagram--flow') ? 'flow' : null;
+    const kind = el.classes.has('diagram--topology') ? 'topology' : el.classes.has('diagram--sequence') ? 'sequence' : el.classes.has('diagram--flow') ? 'flow' : el.classes.has('diagram--state') ? 'state' : null;
     const canvas = el.children[1];
     const ledger = el.children[2];
     if (!kind || elSignature(canvas) !== 'div:diagram-canvas' || isHiddenEl(canvas) || !isWhitespaceOnly(canvas.ownText)
@@ -4340,6 +4515,66 @@ function extractItemBlockHtml(el, page, pagePath, manifest, strictParity, { deta
       return { type: 'diagram', kind: 'topology', anchor: el.id, title, capInfo, groups, edges, evLabels };
     }
 
+    // A state diagram: the HTML ledger (states, transitions) is parsed strictly, and
+    // the drawn SVG is re-derived from it exactly (verifyStateDiagramSvg).
+    if (kind === 'state') {
+      if (elSignature(ledger) !== 'div:topo-ledger' || !isWhitespaceOnly(ledger.ownText) || ledger.children.length !== 2) return null;
+      const [groupsWrap, edgesOl] = ledger.children;
+      if (elSignature(groupsWrap) !== 'div:topo-ledger__groups' || isHiddenEl(groupsWrap) || !isWhitespaceOnly(groupsWrap.ownText) || groupsWrap.children.length !== 1
+        || elSignature(edgesOl) !== 'ol:topo-ledger__edges' || isHiddenEl(edgesOl) || !isWhitespaceOnly(edgesOl.ownText) || edgesOl.children.length === 0) {
+        return null;
+      }
+      const card = groupsWrap.children[0];
+      if (elSignature(card) !== 'div:topo-group-card' || isHiddenEl(card) || !isWhitespaceOnly(card.ownText) || card.children.length !== 2) return null;
+      const [lblEl, ul] = card.children;
+      if (elSignature(lblEl) !== 'p:field-label' || isHiddenEl(lblEl) || lblEl.children.length !== 0 || fullElementText(lblEl).trim() !== 'States'
+        || ul.tag !== 'ul' || ul.classes.size !== 0 || isHiddenEl(ul) || !isWhitespaceOnly(ul.ownText) || ul.children.length === 0) {
+        return null;
+      }
+      const states = [];
+      for (const li of ul.children) {
+        if (li.tag !== 'li' || li.classes.size !== 0 || isHiddenEl(li) || li.children.length < 1 || li.children.length > 3) return null;
+        const strong = li.children[0];
+        if (elSignature(strong) !== 'strong:' || isHiddenEl(strong) || strong.children.length !== 0) return null;
+        const rawLabel = fullElementText(strong);
+        if (!rawLabel.trim() || /[\r\n\t]/.test(rawLabel)) return null;
+        let initial = false;
+        let final = false;
+        for (let ci = 1; ci < li.children.length; ci += 1) {
+          const sp = li.children[ci];
+          if (elSignature(sp) !== 'span:muted' || isHiddenEl(sp) || sp.children.length !== 0) return null;
+          const txt = fullElementText(sp);
+          if (txt === '— initial' && !initial && !final) initial = true;
+          else if (txt === '— final' && !final) final = true;
+          else return null;
+        }
+        const expSeps = ['', ...Array(li.children.length - 1).fill(' '), ''];
+        if (!verifyExactInterChildTextSlices(li, expSeps)) return null;
+        states.push({ label: rawLabel, initial, final });
+      }
+      const edges = [];
+      for (const li of edgesOl.children) {
+        if (li.tag !== 'li' || li.classes.size !== 0 || isHiddenEl(li) || li.children.length !== 3) return null;
+        const [fromCode, toCode, lblSp] = li.children;
+        if (elSignature(fromCode) !== 'code:' || isHiddenEl(fromCode) || fromCode.children.length !== 0
+          || elSignature(toCode) !== 'code:' || isHiddenEl(toCode) || toCode.children.length !== 0
+          || elSignature(lblSp) !== 'span:' || isHiddenEl(lblSp) || lblSp.children.length !== 0) {
+          return null;
+        }
+        const fromLbl = fullElementText(fromCode);
+        const toLbl = fullElementText(toCode);
+        const label = fullElementText(lblSp);
+        if (!fromLbl.trim() || !toLbl.trim() || !label.trim()
+          || /[\r\n\t]/.test(fromLbl) || /[\r\n\t]/.test(toLbl) || /[\r\n\t]/.test(label)) {
+          return null;
+        }
+        if (!verifyExactInterChildTextSlices(li, ['', ' → ', ' — ', ''])) return null;
+        edges.push({ fromLbl, toLbl, label });
+      }
+      if (!verifyStateDiagramSvg(canvas.children[0], states, edges)) return null;
+      return { type: 'diagram', kind: 'state', anchor: el.id, title, capInfo, states, edges, evLabels };
+    }
+
     if (kind === 'sequence') {
       if (elSignature(ledger) !== 'ol:seq-ledger' || !isWhitespaceOnly(ledger.ownText) || ledger.children.length === 0) return null;
       const rawMessages = [];
@@ -4418,6 +4653,36 @@ function extractItemBlockHtml(el, page, pagePath, manifest, strictParity, { deta
     }
     if (!verifyFlowDiagramSvg(canvas.children[0], stepsMeta)) return null;
     return { type: 'diagram', kind: 'flow', anchor: el.id, title, capInfo, steps, evLabels };
+  }
+
+  // 12. tree
+  if (el.tag === 'figure' && el.classes.has('figure') && el.classes.has('tree') && typeof el.id === 'string' && el.id.startsWith('tree-')) {
+    if (!isWhitespaceOnly(el.ownText) || (el.children.length !== 2 && el.children.length !== 3)) return null;
+    const kind = el.classes.has('tree--file') ? 'file' : el.classes.has('tree--call') ? 'call' : el.classes.has('tree--component') ? 'component' : null;
+    if (!kind) return null;
+    const figcap = el.children[0];
+    if (figcap.tag !== 'figcaption' || figcap.classes.size !== 0 || isHiddenEl(figcap) || !isWhitespaceOnly(figcap.ownText)
+      || (figcap.children.length !== 1 && figcap.children.length !== 2)) {
+      return null;
+    }
+    const strongT = figcap.children[0];
+    if (strongT.tag !== 'strong' || strongT.id !== `${el.id}-t` || isHiddenEl(strongT) || strongT.children.length !== 0) return null;
+    const title = fullElementText(strongT);
+    let capInfo = null;
+    if (figcap.children.length === 2) {
+      const capSp = figcap.children[1];
+      if (capSp.tag !== 'span' || capSp.classes.size !== 0) return null;
+      capInfo = extractInlineInfoStrict(capSp);
+      if (!capInfo) return null;
+    }
+    const bodyLines = extractPlainCodeScrollHtml(el.children[1]);
+    if (bodyLines === null) return null;
+    let evLabels = null;
+    if (el.children.length === 3) {
+      evLabels = extractSupportEvRefsHtml(el.children[2], el.id, 'Evidence', page, pagePath, manifest, parityState);
+      if (!evLabels) return null;
+    }
+    return { type: 'tree', kind, anchor: el.id, title, capInfo, bodyLines, evLabels };
   }
 
   return null;
@@ -6567,7 +6832,9 @@ function checkQuestionReadingOrderHtml(inspected, page, pagePath, manifest, deci
 
 const SELF_REF_DEF_RE = /^\[([A-Za-z][A-Za-z0-9-]{0,127})\]: #\1$/;
 const CITE_REF_DEF_RE = /^\[(E\d+)\]: (?:(?:\.\.\/)*(?:(?:area|item)\/[A-Za-z0-9/_-]+\/)?index\.md#ev-[A-Za-z0-9-]+|#ev-[A-Za-z0-9-]+)$/;
-const CANONICAL_FENCE_OPEN_RE = /^(`{3,})(typescript|javascript|json|shell|yaml|text|diff)$/;
+// The language group is optional only for a tree block's fence, which renders ASCII art
+// under no language at all (src/render/tree-ascii.mjs); every other block always names one.
+const CANONICAL_FENCE_OPEN_RE = /^(`{3,})(typescript|javascript|json|shell|yaml|text|diff|pseudocode)?$/;
 
 function scanMdInlineSpan(line, mdProblems, seenLabels = null, isCanonicalRefDef = false, unclosedBacktickIsLiteral = false, destMode = 'non-table') {
   assertValidMdLinkDestMode(destMode);
@@ -7591,6 +7858,36 @@ function verifyItemSectionMd(nonFenced, h2Row, itemEndIdx, page, manifest, seenL
       return c + 1;
     }
 
+    if (block.type === 'tree') {
+      const headPrefix = `${hHashes} Tree: `;
+      const hLine = nonFenced[c]?.text ?? '';
+      if (!hLine.startsWith(headPrefix) || decodeGeneratedMdProse(hLine.slice(headPrefix.length), seenLabels) !== block.title
+        || nonFenced[c + 1]?.text !== '' || nonFenced[c + 2]?.text !== `[${block.anchor}]: #${block.anchor}`
+        || nonFenced[c + 3]?.text !== '') {
+        return -1;
+      }
+      c += 4;
+      if (block.capInfo !== null) {
+        let capRem = nonFenced[c]?.text ?? '';
+        if (!isStandaloneMdParagraphRow(nonFenced[c]) || nonFenced[c + 1]?.text !== '') return -1;
+        if (block.evLabels !== null) {
+          const evSfx = ` Evidence: ${block.evLabels.join(', ')}.`;
+          if (!capRem.endsWith(evSfx)) return -1;
+          capRem = capRem.slice(0, -evSfx.length);
+        }
+        if (!matchesInline(capRem, block.capInfo)) return -1;
+        c += 2;
+      } else if (block.evLabels !== null) {
+        if (!isStandaloneMdParagraphRow(nonFenced[c]) || nonFenced[c]?.text !== `Evidence: ${block.evLabels.join(', ')}.` || nonFenced[c + 1]?.text !== '') {
+          return -1;
+        }
+        c += 2;
+      }
+      const fRow = nonFenced[c];
+      if (!fRow?.isFence || fRow.fenceLang !== undefined || !sameArr(fRow.fenceLines, block.bodyLines)) return -1;
+      return c + 1;
+    }
+
     if (block.type === 'finding') {
       const headPrefix = `${hHashes} Finding ${block.id}: `;
       const hLine = nonFenced[c]?.text ?? '';
@@ -7924,6 +8221,40 @@ function verifyItemSectionMd(nonFenced, h2Row, itemEndIdx, page, manifest, seenL
               return -1;
             }
           } else if (afterPair !== '') {
+            return -1;
+          }
+          c += 1;
+        }
+        return c;
+      }
+      if (block.kind === 'state') {
+        // Each state is **label** in bold, then its markers in plain text outside the bold.
+        const parts = block.states.map((s) => ({ label: s.label, markers: `${s.initial ? ' (initial)' : ''}${s.final ? ' (final)' : ''}` }));
+        const statesLine = nonFenced[c]?.text ?? '';
+        const prefix = 'States: ';
+        if (!isStandaloneMdParagraphRow(nonFenced[c]) || !statesLine.startsWith(prefix)) return -1;
+        let rest = statesLine.slice(prefix.length);
+        for (let si = 0; si < parts.length; si += 1) {
+          if (si > 0) {
+            if (!rest.startsWith(', ')) return -1;
+            rest = rest.slice(2);
+          }
+          const lead = splitLeadingGeneratedStrongMd(rest, seenLabels);
+          if (!lead || lead.leadWs !== '' || lead.coreText !== parts[si].label) return -1;
+          if (!lead.restRaw.startsWith(parts[si].markers)) return -1;
+          rest = lead.restRaw.slice(parts[si].markers.length);
+        }
+        if (rest !== '') return -1;
+        if (nonFenced[c + 1]?.text !== '' || nonFenced[c + 2]?.text !== '| From | To | Label |' || nonFenced[c + 3]?.text !== '| --- | --- | --- |') {
+          return -1;
+        }
+        c += 4;
+        for (const t of block.edges) {
+          const cells = splitGfmTableRow(nonFenced[c]?.text);
+          if (!cells || cells.length !== 3
+            || decodeGfmTableProseCell(cells[0]) !== t.fromLbl
+            || decodeGfmTableProseCell(cells[1]) !== t.toLbl
+            || decodeGfmTableProseCell(cells[2]) !== t.label) {
             return -1;
           }
           c += 1;

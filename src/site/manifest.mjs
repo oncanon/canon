@@ -59,6 +59,7 @@ const BLOCK_ANCHOR = Object.freeze({
   requirement: anchor.requirement,
   code: anchor.code,
   diff: anchor.code,
+  tree: anchor.tree,
 });
 
 function blockAnchors(blocks) {
@@ -102,6 +103,10 @@ function blockCites(block, into) {
       into.push(...(block.evidence ?? []));
       return;
     case 'diagram':
+      inlineCites(block.caption, into);
+      into.push(...(block.evidence ?? []));
+      return;
+    case 'tree':
       inlineCites(block.caption, into);
       into.push(...(block.evidence ?? []));
       return;

@@ -82,6 +82,12 @@ export function collectSiteCitations(input) {
         walkInline(block.caption, a);
         break;
       }
+      case 'tree': {
+        const a = `tree-${block.id}`;
+        (block.evidence ?? []).forEach((id) => add(id, a));
+        if (block.caption) walkInline(block.caption, a);
+        break;
+      }
       case 'comparison': {
         const a = `cmp-${block.id}`;
         (block.evidence ?? []).forEach((id) => add(id, a));

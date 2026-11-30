@@ -1006,7 +1006,7 @@ const HIDING_PLACEMENT_2 = {
     { tag: 'span', cls: /^option__arrow$/, in: parentIs('p', /^option__label$/) },
     { tag: 'span', cls: /^pips$/, in: (p) => parentIs('span', /^lvl$/)(p) || parentIs('span', /^sev$/)(p) },
     { tag: 'svg', cls: /^bar$/, in: parentIs('td', /^chart__bar$/) },
-    { tag: 'svg', cls: /^svg-graphic svg-graphic--(?:chart|flow|quantiles|sequence|topology)$/, in: parentIs('div', /^diagram-canvas$/) },
+    { tag: 'svg', cls: /^svg-graphic svg-graphic--(?:chart|flow|quantiles|sequence|state|topology)$/, in: parentIs('div', /^diagram-canvas$/) },
     { tag: 'svg', cls: /^lockup lockup--ui$/, in: parentIs('span', /^masthead__brand$/) },
     { tag: 'svg', cls: /^lockup lockup--display$/, in: parentIs('p', /^colophon__mark$/) },
   ],

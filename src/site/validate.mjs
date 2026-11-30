@@ -325,6 +325,39 @@ function checkItemBlockCalloutCollisions(ctx, blocks, basePath) {
             if (isPlainObject(st)) checkNoCalloutStrongString(ctx, `${bp}/steps/${k}/label`, st.label);
           });
         }
+        const stateLabelById = new Map();
+        if (Array.isArray(block.states)) {
+          block.states.forEach((s, si) => {
+            if (isPlainObject(s)) {
+              checkNoCalloutStrongString(ctx, `${bp}/states/${si}/label`, s.label, { forbidBare: true });
+              if (typeof s.id === 'string' && typeof s.label === 'string') stateLabelById.set(s.id, s.label);
+            }
+          });
+        }
+        if (Array.isArray(block.transitions)) {
+          block.transitions.forEach((t, ti) => {
+            if (isPlainObject(t) && typeof t.from === 'string' && typeof t.to === 'string') {
+              const fromLbl = stateLabelById.get(t.from) ?? t.from;
+              const toLbl = stateLabelById.get(t.to) ?? t.to;
+              checkNoCalloutStrongString(ctx, `${bp}/transitions/${ti}`, `${fromLbl} -> ${toLbl}`, { forbidBare: true });
+            }
+          });
+        }
+        break;
+      }
+      case 'tree': {
+        checkNoCalloutStrongString(ctx, `${bp}/title`, block.title);
+        checkNoFigureTitleCaptionCalloutCollision(ctx, bp, block.title, block.caption);
+        checkNoInlineCalloutCollision(ctx, `${bp}/caption`, block.caption, { standaloneLine: true });
+        const walkTreeNode = (node, path) => {
+          if (!isPlainObject(node)) return;
+          checkNoCalloutStrongString(ctx, `${path}/label`, node.label);
+          checkNoInlineCalloutCollision(ctx, `${path}/note`, node.note, { standaloneLine: true });
+          if (Array.isArray(node.children)) {
+            node.children.forEach((child, ci) => walkTreeNode(child, `${path}/children/${ci}`));
+          }
+        };
+        walkTreeNode(block.root, `${bp}/root`);
         break;
       }
       default:

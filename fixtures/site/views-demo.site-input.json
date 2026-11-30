@@ -1,0 +1,86 @@
+{
+  "schema": "site-input/v1",
+  "title": "Site views demo (synthetic): tree, state diagram, pseudocode",
+  "edition": {
+    "editionId": "synthetic-views-demo-0001",
+    "editionDigest": "8b505ef8be781bcd6528391c202738b134e31288f4ad9c0334554204258ad584",
+    "observedAt": "2026-11-30T09:00:00Z",
+    "coverage": { "from": "2026-11-29T09:00:00Z", "to": "2026-11-30T09:00:00Z" }
+  },
+  "registry": {
+    "version": "synthetic-registry-1",
+    "sha256": "501a85f2f48025e673bda08ec5c525502bd190cbe771ca53dd30f9872302ae2c"
+  },
+  "areas": [
+    {
+      "areaRef": "platform",
+      "title": "Platform",
+      "counts": { "waiting": 1, "moved": 0, "blocked": 0, "coverage": "complete", "gapRefs": [], "unit": "original waiting items" },
+      "projects": []
+    }
+  ],
+  "items": [
+    {
+      "itemRef": "views-demo",
+      "areaRef": "platform",
+      "projectRef": null,
+      "title": "Three additive views, exercised together",
+      "age": "waiting 1 day",
+      "blocks": [
+        {
+          "type": "tree",
+          "id": "tr-layout",
+          "title": "Module layout",
+          "kind": "file",
+          "caption": "Entry point and its two call targets.",
+          "evidence": ["ev-note"],
+          "root": {
+            "label": "src/",
+            "children": [
+              { "label": "index.mjs", "note": "entry point", "change": "added" },
+              {
+                "label": "lib/",
+                "children": [
+                  { "label": "util.mjs", "note": "shared helpers", "change": "changed" },
+                  { "label": "legacy.mjs", "change": "removed" }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "diagram",
+          "id": "dg-lifecycle",
+          "title": "Job lifecycle",
+          "kind": "state",
+          "caption": "Exactly one initial state; one final state.",
+          "states": [
+            { "id": "s-idle", "label": "Idle", "initial": true },
+            { "id": "s-running", "label": "Running" },
+            { "id": "s-retry", "label": "Retrying" },
+            { "id": "s-done", "label": "Done", "final": true }
+          ],
+          "transitions": [
+            { "from": "s-idle", "to": "s-running", "label": "start" },
+            { "from": "s-running", "to": "s-retry", "label": "transient failure" },
+            { "from": "s-retry", "to": "s-running", "label": "retry" },
+            { "from": "s-running", "to": "s-done", "label": "finish" }
+          ]
+        },
+        {
+          "type": "code",
+          "id": "code-outline",
+          "title": "Retry loop outline",
+          "language": "pseudocode",
+          "source": "for each job in queue:\n  attempt = 0\n  while attempt < max_attempts:\n    result = run(job)\n    if result.ok:\n      mark_done(job)\n      break\n    attempt += 1\n  else:\n    mark_failed(job)",
+          "caption": "Plain monospace, no syntax colors."
+        }
+      ]
+    }
+  ],
+  "decisions": [],
+  "evidence": [
+    { "id": "ev-note", "title": "Design note", "kind": "unavailable", "reason": "Synthetic fixture; no underlying document exists." }
+  ],
+  "gaps": []
+}

@@ -5,6 +5,8 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
+import { canonicalBytes } from '../src/canonical-json.mjs';
+import { contentIdFromIdentityBytes, sha256Hex } from '../src/hash.mjs';
 
 export const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const FIXTURE = join(REPO, 'fixtures/report/phase1-review.report.json');
@@ -121,4 +123,30 @@ export function pandocRun(args, opts = {}, bin = 'pandoc') {
     throw new Error(`pandoc must be installed for this suite (${r.error?.message ?? 'no exit status'})`);
   }
   return r;
+}
+
+// Recompute manifest.json and checksums.json after an intentional page mutation so the
+// test isolates the structural/policy verifier check rather than failing on sha256 first.
+export async function resealBundle(bundleDir, mutateManifest = () => {}) {
+  const manifest = JSON.parse(await readFile(join(bundleDir, 'manifest.json'), 'utf8'));
+  for (const entry of manifest.files) {
+    const bytes = await readFile(join(bundleDir, entry.path));
+    entry.bytes = bytes.length;
+    entry.sha256 = sha256Hex(bytes);
+  }
+  mutateManifest(manifest);
+  const { contentId: _old, ...identity } = manifest;
+  const contentId = contentIdFromIdentityBytes(canonicalBytes(identity));
+  const nextManifest = { ...identity, contentId };
+  const manifestBytes = canonicalBytes(nextManifest);
+  const checksums = {
+    schema: 'checksums/v1',
+    algorithm: 'sha256',
+    contentId,
+    manifestSha256: sha256Hex(manifestBytes),
+    files: Object.fromEntries(nextManifest.files.map((f) => [f.path, f.sha256])),
+  };
+  await writeFile(join(bundleDir, 'manifest.json'), manifestBytes);
+  await writeFile(join(bundleDir, 'checksums.json'), canonicalBytes(checksums));
+  return contentId;
 }
