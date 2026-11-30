@@ -1,5 +1,7 @@
 # Conventional Commits on main -> one open release PR (next SemVer version + CHANGELOG.md).
-# Merging that PR tags vX.Y.Z, creates a DRAFT GitHub Release, and runs release.yml for the tag.
+# Each feat: or fix: on main ships: when the release PR merged onto main passes the test suite, this
+# workflow merges the PR itself and dispatches itself again on main. That run tags vX.Y.Z, creates a
+# DRAFT GitHub Release, and runs release.yml for the tag.
 # release.yml publishes the draft only after every build, signing and notarization step passed.
 # A tag made with GITHUB_TOKEN starts no other workflow, so release.yml is called from here.
 name: release-please
@@ -7,15 +9,19 @@ name: release-please
 on:
   push:
     branches: [main]
+  # Started by merge-release-pr: its merge is a GITHUB_TOKEN push, which starts no workflow run.
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: release-please
+  # Per ref, so a dispatch on another branch cannot replace a pending run on main.
+  group: release-please-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release-please:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -35,16 +41,23 @@ jobs:
   # The release PR is opened with GITHUB_TOKEN, so its pull_request runs start no jobs (seen on PR #6).
   # So test it here on every push to main, not only when release-please opens or updates it: a push
   # that the changelog ignores (ci:, test:) leaves the PR as it was but changes what a merge ships.
-  # The tested commit is GitHub's merge of the PR onto this push, which is the code a merge releases.
+  # The tested commit is GitHub's merge of the PR onto main's current head, which is what a merge ships.
+  # After a release, release.yml has pushed the appcast commit and release-please has opened the next
+  # release PR for any feat:/fix: that landed meanwhile, so this job also runs after a release.
   find-release-pr:
-    needs: release-please
-    if: needs.release-please.outputs.release_created != 'true'
+    needs: [release-please, release]
+    if: >-
+      always() && needs.release-please.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     outputs:
       found: ${{ steps.find.outputs.found }}
+      number: ${{ steps.find.outputs.number }}
+      head: ${{ steps.find.outputs.head }}
+      base: ${{ steps.find.outputs.base }}
       sha: ${{ steps.find.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,7 +68,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BASE_SHA: ${{ github.sha }}
         run: .github/scripts/release-pr-merge-ref.sh
 
   test-release-pr:
@@ -66,6 +78,28 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       ref: ${{ needs.find-release-pr.outputs.sha }}
+
+  # Shipping finished work is not held back: a release PR whose tested merge passed is merged here.
+  merge-release-pr:
+    needs: [find-release-pr, test-release-pr]
+    if: always() && needs.test-release-pr.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ needs.find-release-pr.outputs.base }}
+          NUMBER: ${{ needs.find-release-pr.outputs.number }}
+          HEAD_SHA: ${{ needs.find-release-pr.outputs.head }}
+        run: .github/scripts/merge-release-pr.sh
 
   release:
     needs: release-please
