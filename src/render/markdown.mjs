@@ -36,7 +36,7 @@ const SEVERITY = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'L
 const CONFIDENCE = { proven: 'Proven', recommended: 'Recommended', defect: 'Defect', open: 'Open' };
 const VERIFICATION = { code: 'Code check', judgment: 'Judgment', review: 'Human review', 'needs-review': 'Needs review' };
 const EARS = { ubiquitous: 'Ubiquitous', event: 'Event-driven', state: 'State-driven', unwanted: 'Unwanted behavior', optional: 'Optional feature' };
-const LANGUAGE = { typescript: 'typescript', javascript: 'javascript', json: 'json', shell: 'shell', yaml: 'yaml', text: 'text', pseudocode: '' };
+const LANGUAGE = { typescript: 'typescript', javascript: 'javascript', json: 'json', shell: 'shell', yaml: 'yaml', text: 'text', pseudocode: 'pseudocode' };
 
 // CommonMark recognizes HTML comments/declarations/tags and angle-bracket
 // autolinks before ordinary inline parsing. Escape the opening angle bracket for
@@ -402,7 +402,13 @@ function blockMarkdown(block, evidence, depth = 3, alternate = false) {
     }
     case 'code': return `${'#'.repeat(depth)} Code: ${heading(block.title)}${anchorDef(anchor.code(block))}\n\n${block.caption ? `${inline(block.caption, evidence)}\n\n` : ''}${fencedCode(block.source, LANGUAGE[block.language])}\n`;
     case 'diff': return `${'#'.repeat(depth)} Diff: ${heading(block.title)}${anchorDef(anchor.code(block))}\n\n${block.caption ? `${inline(block.caption, evidence)}\n\n` : ''}${fencedCode(block.patch, 'diff')}\n`;
-    case 'tree': return `${'#'.repeat(depth)} Tree: ${heading(block.title)}${anchorDef(anchor.tree(block))}\n\n${block.caption ? `${inline(block.caption, evidence)}\n\n` : ''}${fencedCode(renderTreeAscii(block, evidence), '')}\n`;
+    case 'tree': {
+      const refs = block.evidence?.map((id) => `[${evidence.get(id).label}]`).join(', ');
+      const capLine = block.caption
+        ? `${inline(block.caption, evidence)}${refs ? ` Evidence: ${refs}.` : ''}\n\n`
+        : (refs ? `Evidence: ${refs}.\n\n` : '');
+      return `${'#'.repeat(depth)} Tree: ${heading(block.title)}${anchorDef(anchor.tree(block))}\n\n${capLine}${fencedCode(renderTreeAscii(block), '')}\n`;
+    }
     case 'table': {
       const headings = block.columns.map((column) => tableText(column.label));
       const divider = block.columns.map((column) => column.numeric ? '---:' : '---');

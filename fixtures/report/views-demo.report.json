@@ -29,6 +29,7 @@
           "title": "Module layout",
           "kind": "file",
           "caption": "Entry point and its two call targets.",
+          "evidence": ["ev-note"],
           "root": {
             "label": "src/",
             "children": [

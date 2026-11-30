@@ -319,10 +319,14 @@ function renderTree(block, ctx) {
   const titleId = `${figId}-t`;
   const blockFrom = { anchor: figId, label: block.title };
   const captionHtml = block.caption ? `<span>${inline(ctx, block.caption, blockFrom)}</span>` : '';
-  const body = escapeHtml(renderTreeAscii(block, ctx.evidence));
+  const body = escapeHtml(renderTreeAscii(block));
+  const ev = block.evidence
+    ? `<div class="support"><span class="field-label" id="${escapeAttr(figId)}-ev">Evidence</span><ul class="ev-refs" aria-labelledby="${escapeAttr(figId)}-ev">${evidenceRefs(ctx, block.evidence, blockFrom)}</ul></div>`
+    : '';
   return `<figure class="figure tree tree--${escapeAttr(block.kind)}" id="${escapeAttr(figId)}" aria-labelledby="${escapeAttr(titleId)}">
 <figcaption><strong id="${escapeAttr(titleId)}">${escapeHtml(block.title)}</strong>${captionHtml}</figcaption>
 <div class="code__scroll" tabindex="0" role="region" aria-labelledby="${escapeAttr(titleId)}"><pre><code>${body}</code></pre></div>
+${ev}
 </figure>`;
 }
 

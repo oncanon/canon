@@ -14,7 +14,7 @@ import { publishPacket } from '../../src/publish/filesystem.mjs';
 import { startServer } from '../../src/server/server.mjs';
 import { buildSiteBundle } from '../../src/site/build.mjs';
 import { verifyArtifact, verifySiteBundle } from '../../src/site/verify.mjs';
-import { CLI, REPO } from '../helpers.mjs';
+import { CLI, REPO, resealBundle } from '../helpers.mjs';
 
 const SITE_FIXTURE = join(REPO, 'fixtures/site/first-slice.site-input.json');
 const REPORT_FIXTURE = join(REPO, 'fixtures/report/phase1-review.report.json');
@@ -36,32 +36,6 @@ async function writeBundle(outputMap, mutateFiles = async () => {}) {
   }
   await mutateFiles(bundleDir);
   return { root, bundleDir };
-}
-
-// Recompute manifest.json and checksums.json after an intentional page mutation so the
-// test isolates the structural/policy verifier check rather than failing on sha256 first.
-async function resealBundle(bundleDir, mutateManifest = () => {}) {
-  const manifest = JSON.parse(await readFile(join(bundleDir, 'manifest.json'), 'utf8'));
-  for (const entry of manifest.files) {
-    const bytes = await readFile(join(bundleDir, entry.path));
-    entry.bytes = bytes.length;
-    entry.sha256 = sha256Hex(bytes);
-  }
-  mutateManifest(manifest);
-  const { contentId: _old, ...identity } = manifest;
-  const contentId = contentIdFromIdentityBytes(canonicalBytes(identity));
-  const nextManifest = { ...identity, contentId };
-  const manifestBytes = canonicalBytes(nextManifest);
-  const checksums = {
-    schema: 'checksums/v1',
-    algorithm: 'sha256',
-    contentId,
-    manifestSha256: sha256Hex(manifestBytes),
-    files: Object.fromEntries(nextManifest.files.map((f) => [f.path, f.sha256])),
-  };
-  await writeFile(join(bundleDir, 'manifest.json'), manifestBytes);
-  await writeFile(join(bundleDir, 'checksums.json'), canonicalBytes(checksums));
-  return contentId;
 }
 
 test('[SITE-S4] a valid built site-bundle/v1 passes verifySiteBundle and verifyArtifact', async () => {

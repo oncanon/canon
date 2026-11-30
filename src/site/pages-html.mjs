@@ -46,6 +46,7 @@ function buildAnchorLabelMap(input) {
       else if (b.type === 'comparison') labels.set(ANCHOR.comparison(b), b.title);
       else if (b.type === 'chart') labels.set(ANCHOR.chart(b), b.title);
       else if (b.type === 'diagram') labels.set(ANCHOR.diagram(b), b.title);
+      else if (b.type === 'tree') labels.set(ANCHOR.tree(b), b.title);
       if (Array.isArray(b.detail)) walkBlocks(b.detail);
     }
   };

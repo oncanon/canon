@@ -234,7 +234,7 @@ At least **one** evidence item is required in every report:
   ```
 - **`risk`**: `{ "type": "risk", "id": "risk-1", "title": string, "likelihood": "low|medium|high", "impact": "low|medium|high", "mitigation": Inline }` (consecutive `risk` blocks automatically render in a dense 2-up risk matrix).
 - **`code`**: `{ "type": "code", "id": "code-1", "title": string, "language": "typescript|javascript|json|shell|yaml|text|pseudocode", "source": "multiline\ncode", "highlight"?: [[1, 2]], "caption"?: Inline }` (note: use `"text"` or `"typescript"`/`"javascript"` if a language is not in the 7-value enum; `"pseudocode"` renders as plain monospace with no syntax colors, for outlines and algorithm sketches that are not real source).
-- **`diff`**: `{ "type": "diff", "id": "diff-1", "title": string, "language": "typescript|javascript|json|shell|yaml|text", "patch": "--- a/x\n+++ b/x\n...", "caption"?: Inline }`
+- **`diff`**: `{ "type": "diff", "id": "diff-1", "title": string, "language": "typescript|javascript|json|shell|yaml|text|pseudocode", "patch": "--- a/x\n+++ b/x\n...", "caption"?: Inline }`
 - **`table`**:
   ```json
   {
@@ -367,6 +367,8 @@ At least **one** evidence item is required in every report:
      ```
      - `initial` and `final` are optional and, when present, must be `true` (omit the member instead of writing `false`).
      - Exactly one state must set `initial: true`. Every transition's `from`/`to` must reference a declared state id.
+     - A `final` state cannot start a transition. A transition with the same `from`, `to` and `label` as an earlier one is rejected. A state can be both `initial` and `final`.
+     - Each state's `label` must be unique in the diagram, because the HTML, the SVG and the Markdown name states by label.
 - **`tree`** (ASCII structural view, rendered inside a fenced code block in both HTML and Markdown so the two artifacts are byte-identical):
   ```json
   {
@@ -387,4 +389,5 @@ At least **one** evidence item is required in every report:
   - `kind`: `"file"` (shallow file tree with a short note per row on what each file owns), `"call"` (runtime call order), or `"component"` (UI structure, with state/module boundaries in notes).
   - Each `Node` is `{ "label": string, "note"?: Inline, "change"?: "added"|"removed"|"changed", "children"?: Node[] }`. `change` marks a row as a diff-shaped addition, removal, or edit (rendered with a `+`/`-`/`~` gutter glyph).
   - Limits: depth 6, at most 16 children per node, at most 200 nodes total in one tree.
-  - A `note`'s citations are flattened to plain text (`[label]`) in the rendered tree, rather than becoming clickable evidence links, so the HTML and Markdown renderings stay byte-identical.
+  - A `note` accepts only plain text, `code`, `em` and `strong` segments. `cite` and `link` segments are rejected, because a tree row is ASCII art and cannot carry a link. To cite evidence, give the tree block its own `"evidence": ["E1"]` array, as for `chart` and `diagram`; both renderings then list it after the caption.
+  - Box-drawing characters (U+2500 to U+257F) are rejected in a `label` or `note`, so a row cannot draw a fake branch.

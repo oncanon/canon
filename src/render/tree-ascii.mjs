@@ -10,8 +10,11 @@
 const CHANGE_GLYPH = { added: '+', removed: '-', changed: '~' };
 
 // Flatten an Inline value to plain text: a tree row is monospace box-drawing art,
-// so a citation renders as its literal "[label]" text rather than a link.
-export function plainTextInline(value, evidence) {
+// which can never host a real link or citation, so report/v1 validation rejects
+// "cite"/"link" segments in a tree node's note (src/report/validate.mjs
+// TREE_NOTE_KINDS). A tree block cites evidence through its own top-level
+// `evidence` array instead (same convention as chart/diagram).
+export function plainTextInline(value) {
   if (typeof value === 'string') return value;
   return value.map((seg) => {
     if (typeof seg === 'string') return seg;
@@ -19,18 +22,16 @@ export function plainTextInline(value, evidence) {
     if (Object.hasOwn(seg, 'code')) return seg.code;
     if (Object.hasOwn(seg, 'em')) return seg.em;
     if (Object.hasOwn(seg, 'strong')) return seg.strong;
-    if (Object.hasOwn(seg, 'cite')) return `[${evidence.get(seg.cite).label}]`;
-    if (Object.hasOwn(seg, 'link')) return seg.link.text;
     throw new Error('unreachable: validated inline segment');
   }).join('');
 }
 
-export function renderTreeAscii(block, evidence) {
+export function renderTreeAscii(block) {
   const lines = [];
   const extend = { '├── ': '│   ', '└── ': '    ', '': '' };
   const renderNode = (node, prefix, connector) => {
     const glyph = CHANGE_GLYPH[node.change] ?? ' ';
-    const note = node.note ? ` — ${plainTextInline(node.note, evidence)}` : '';
+    const note = node.note ? ` — ${plainTextInline(node.note)}` : '';
     lines.push(`${glyph} ${prefix}${connector}${node.label}${note}`);
     const children = node.children ?? [];
     const childPrefix = prefix + extend[connector];

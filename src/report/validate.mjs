@@ -27,6 +27,9 @@ const SEGMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 // controls (Trojan Source), and the BOM/zero-width no-break space.
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F‪-‮⁦-⁩﻿]/u;
+// A tree node's own label/note is rendered verbatim as ASCII art; box-drawing
+// characters there could forge a fake branch that was never in the data.
+const BOX_DRAWING_CHARS = /[─-╿]/u;
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 export const CONFIDENCE = ['proven', 'recommended', 'defect', 'open'];
@@ -157,9 +160,13 @@ export function checkHttpsUrl(ctx, path, value) {
   if (url.href !== value) ctx.error(path, 'unsafe-url', 'URL must be in normalized form');
 }
 
+const ALL_INLINE_KINDS = ['text', 'code', 'em', 'strong', 'cite', 'link'];
+
 // Inline text: a plain string, or an array of typed segments. No markup is ever
-// interpreted; every segment is escaped at render time.
-export function checkInline(ctx, path, value) {
+// interpreted; every segment is escaped at render time. `allow` restricts which
+// segment kinds are accepted here (default: all), for contexts such as a tree
+// node's note, which is plain ASCII art and cannot host a real "cite"/"link".
+export function checkInline(ctx, path, value, { allow = ALL_INLINE_KINDS } = {}) {
   if (typeof value === 'string') {
     checkString(ctx, path, value);
     return;
@@ -178,10 +185,13 @@ export function checkInline(ctx, path, value) {
       return;
     }
     const keys = Object.keys(segment);
-    const kinds = ['text', 'code', 'em', 'strong', 'cite', 'link'];
-    const kind = keys.find((k) => kinds.includes(k));
+    const kind = keys.find((k) => ALL_INLINE_KINDS.includes(k));
     if (!kind) {
       checkObject(ctx, p, segment, ['text']);
+      return;
+    }
+    if (!allow.includes(kind)) {
+      ctx.error(p, 'kind', `"${kind}" segments are not allowed here`);
       return;
     }
     if (kind === 'link') {
@@ -275,6 +285,22 @@ function checkComparisonSide(ctx, path, side) {
   }
 }
 
+const TREE_NOTE_KINDS = ['text', 'code', 'em', 'strong'];
+
+// Scan the plain-text content of a tree label/note for box-drawing characters,
+// which checkString's generic FORBIDDEN_CHARS check does not cover (they are
+// ordinary printable characters everywhere else).
+function checkNoBoxDrawing(ctx, path, value) {
+  const parts = typeof value === 'string' ? [value] : value.flatMap((seg) => {
+    if (typeof seg === 'string') return [seg];
+    if (!isPlainObject(seg)) return [];
+    return [seg.text, seg.code, seg.em, seg.strong].filter((s) => typeof s === 'string');
+  });
+  if (parts.some((s) => BOX_DRAWING_CHARS.test(s))) {
+    ctx.error(path, 'forbidden-character', 'box-drawing characters are not allowed in tree labels or notes');
+  }
+}
+
 function checkTreeNode(ctx, path, node, depth, countState) {
   countState.n += 1;
   if (countState.n > LIMITS.treeNodes) {
@@ -283,7 +309,11 @@ function checkTreeNode(ctx, path, node, depth, countState) {
   }
   if (!checkObject(ctx, path, node, ['label'], ['note', 'change', 'children'])) return;
   checkString(ctx, `${path}/label`, node.label, { max: 120 });
-  if (Object.hasOwn(node, 'note')) checkInline(ctx, `${path}/note`, node.note);
+  checkNoBoxDrawing(ctx, `${path}/label`, node.label);
+  if (Object.hasOwn(node, 'note')) {
+    checkInline(ctx, `${path}/note`, node.note, { allow: TREE_NOTE_KINDS });
+    checkNoBoxDrawing(ctx, `${path}/note`, node.note);
+  }
   if (Object.hasOwn(node, 'change')) checkEnum(ctx, `${path}/change`, node.change, TREE_NODE_CHANGES);
   if (Object.hasOwn(node, 'children')) {
     if (depth >= LIMITS.treeDepth) {
@@ -572,6 +602,10 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
       } else if (block.kind === 'state') {
         checkObject(ctx, path, block, ['type', 'id', 'title', 'kind', 'states', 'transitions', 'caption'], ['evidence']);
         const stateIds = new Set();
+        const finalStateIds = new Set();
+        // The HTML ledger, the SVG and the Markdown all name states by label, so a
+        // repeated label would make two states indistinguishable to the reader.
+        const stateLabels = new Set();
         let initialCount = 0;
         if (checkArray(ctx, `${path}/states`, block.states, { min: 1, max: LIMITS.diagramNodes })) {
           block.states.forEach((state, si) => {
@@ -581,29 +615,40 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
               if (stateIds.has(state.id)) ctx.error(`${sp}/id`, 'duplicate-id', `state id "${state.id}" repeated`);
               stateIds.add(state.id);
             }
-            checkString(ctx, `${sp}/label`, state.label, { max: 80 });
+            if (checkString(ctx, `${sp}/label`, state.label, { max: 80 })) {
+              if (stateLabels.has(state.label)) ctx.error(`${sp}/label`, 'duplicate-label', `state label "${state.label}" repeated`);
+              stateLabels.add(state.label);
+            }
             // Additive (render-policy-2.md R4 convention): optional, `true` only; leave it out instead of false.
+            // A state MAY be both initial and final at once; an unreachable state is not an error.
             if (Object.hasOwn(state, 'initial')) {
               if (state.initial !== true) ctx.error(`${sp}/initial`, 'type', 'expected true (omit the member instead of false)');
               else initialCount += 1;
             }
-            if (Object.hasOwn(state, 'final') && state.final !== true) {
-              ctx.error(`${sp}/final`, 'type', 'expected true (omit the member instead of false)');
+            if (Object.hasOwn(state, 'final')) {
+              if (state.final !== true) ctx.error(`${sp}/final`, 'type', 'expected true (omit the member instead of false)');
+              else finalStateIds.add(state.id);
             }
           });
         }
         if (initialCount !== 1) ctx.error(`${path}/states`, 'consistency', 'a state diagram needs exactly one initial state');
         if (checkArray(ctx, `${path}/transitions`, block.transitions, { min: 1, max: 48 })) {
+          const seenTransitions = new Set();
           block.transitions.forEach((t, ti) => {
             const tp = `${path}/transitions/${ti}`;
             if (!checkObject(ctx, tp, t, ['from', 'to', 'label'])) return;
-            if (checkString(ctx, `${tp}/from`, t.from, { pattern: ID_PATTERN, max: 64 }) && !stateIds.has(t.from)) {
-              ctx.error(`${tp}/from`, 'unknown-ref', `unknown state "${t.from}"`);
-            }
+            const fromOk = checkString(ctx, `${tp}/from`, t.from, { pattern: ID_PATTERN, max: 64 });
+            if (fromOk && !stateIds.has(t.from)) ctx.error(`${tp}/from`, 'unknown-ref', `unknown state "${t.from}"`);
+            if (fromOk && finalStateIds.has(t.from)) ctx.error(`${tp}/from`, 'consistency', `state "${t.from}" is final; it cannot start a transition`);
             if (checkString(ctx, `${tp}/to`, t.to, { pattern: ID_PATTERN, max: 64 }) && !stateIds.has(t.to)) {
               ctx.error(`${tp}/to`, 'unknown-ref', `unknown state "${t.to}"`);
             }
             checkString(ctx, `${tp}/label`, t.label, { max: 120 });
+            if (fromOk && typeof t.to === 'string' && typeof t.label === 'string') {
+              const key = `${t.from}\u0000${t.to}\u0000${t.label}`;
+              if (seenTransitions.has(key)) ctx.error(tp, 'duplicate-transition', `transition "${t.from}" -> "${t.to}" (${t.label}) repeated`);
+              seenTransitions.add(key);
+            }
           });
         }
       } else {
@@ -621,11 +666,12 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
       return;
     }
     case 'tree': {
-      checkObject(ctx, path, block, ['type', 'id', 'title', 'kind', 'root'], ['caption']);
+      checkObject(ctx, path, block, ['type', 'id', 'title', 'kind', 'root'], ['caption', 'evidence']);
       checkId(ctx, `${path}/id`, block.id);
       checkString(ctx, `${path}/title`, block.title, { max: 200 });
       checkEnum(ctx, `${path}/kind`, block.kind, TREE_KINDS);
       if (Object.hasOwn(block, 'caption')) checkInline(ctx, `${path}/caption`, block.caption);
+      if (Object.hasOwn(block, 'evidence')) checkEvidenceRefs(ctx, `${path}/evidence`, block.evidence, block.id);
       checkTreeNode(ctx, `${path}/root`, block.root, 1, { n: 0 });
       return;
     }

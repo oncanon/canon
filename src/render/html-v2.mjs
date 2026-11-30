@@ -476,8 +476,10 @@ ${frame}<div class="plate__ledger">${ledger}</div>
   tree(block, from) {
     const figId = ANCHOR.tree(block);
     const titleId = `${figId}-t`;
-    const captionHtml = block.caption ? ` ${inlineV2(this.ctx, block.caption, from)}` : '';
-    const body = escapeHtml(renderTreeAscii(block, this.ctx.evidence));
+    const captionHtml = block.caption
+      ? ` ${withEvidence(this.ctx, block.caption, block.evidence, from)}`
+      : withEvidence(this.ctx, [], block.evidence, from);
+    const body = escapeHtml(renderTreeAscii(block));
     return `<figure class="figure tree tree--${escapeAttr(block.kind)}" id="${escapeAttr(figId)}" aria-labelledby="${escapeAttr(titleId)}">
 <div class="code__scroll" tabindex="0" role="region" aria-labelledby="${escapeAttr(titleId)}"><pre><code>${body}</code></pre></div>
 <figcaption class="code__caption"><strong id="${escapeAttr(titleId)}">${escapeHtml(block.title)}.</strong>${captionHtml}</figcaption>
