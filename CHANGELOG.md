@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/oncanon/canon/compare/v0.1.3...v0.2.0) (2026-11-30)
+
+
+### Features
+
+* **report:** add tree, state diagram and pseudocode views ([#15](https://github.com/oncanon/canon/issues/15)) ([ba01dd3](https://github.com/oncanon/canon/commit/ba01dd31fc5e6bf356e27a9d324708badc75f8fb))
+* **verify:** rebuild render-policy/1 packets from a given source with --source ([#22](https://github.com/oncanon/canon/issues/22)) ([a262bb1](https://github.com/oncanon/canon/commit/a262bb14df4c9459b164f0f36f84115e85e9fc2c))
+
+
+### Bug Fixes
+
+* **site:** style diagram nodes with the class names the renderer emits ([#19](https://github.com/oncanon/canon/issues/19)) ([1a72b80](https://github.com/oncanon/canon/commit/1a72b8051a5fa902499f528a523f57ab609de228))
+
 ## [0.1.3](https://github.com/oncanon/canon/compare/v0.1.2...v0.1.3) (2026-11-30)
 
 
