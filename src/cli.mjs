@@ -12,7 +12,7 @@ import { buildDocSet, DocSetError } from './doc/docset.mjs';
 import { verifyDocSet } from './doc/verify.mjs';
 import { DEFAULT_RENDER_POLICY, RENDER_POLICY_1, RENDER_POLICY_2 } from './policy.mjs';
 import { formatWarning } from './report/lint.mjs';
-import { verifyPacketFull as verifyPacket, verifyReissue } from './packet/reproduce.mjs';
+import { verifyPacketFull as verifyPacket, verifyPacketWithSource, verifyReissue } from './packet/reproduce.mjs';
 import { activeVisibilityFromService, loadProfile, preferredBaseUrlFromService, ProfileError } from './profile.mjs';
 import { PublishError, publishPacket } from './publish/filesystem.mjs';
 import { makeReceipt, receiptPathInStore, writeReceipt } from './receipts.mjs';
@@ -28,7 +28,7 @@ import { main as publisherKeygen } from '../scripts/public-target-keygen.mjs';
 
 const USAGE = `usage:
   canon build <report.json> --out <dir> [--receipt <file>] [--render-policy 1|2] [--reissue-of <packet-dir>]
-  canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir>]
+  canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir> | --source <report.json>]
   canon build-site <site-input.json> --out <dir> [--receipt <file>]
   canon verify-site <bundle-dir> [--json]
   canon build-docs <manifest.doc-set.json> --out <dir> [--receipt <file>]
@@ -169,8 +169,18 @@ async function cmdBuild(args) {
 }
 
 async function cmdVerify(args) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { json: { type: 'boolean' }, 'reissue-of': { type: 'string' } } });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { json: { type: 'boolean' }, 'reissue-of': { type: 'string' }, source: { type: 'string' } } });
   if (positionals.length !== 1) usage('verify needs <packet-dir>');
+  if (values.source !== undefined && values['reissue-of'] !== undefined) usage('--source and --reissue-of are separate checks; give one');
+  if (values.source !== undefined) {
+    // A render-policy/1 packet carries no source; rebuild it from this one and compare.
+    if (!values.source) usage('--source needs <report.json>');
+    const result = await verifyPacketWithSource(resolve(positionals[0]), resolve(values.source));
+    if (values.json) print(result);
+    else if (result.ok) console.log(`OK ${result.contentId} (${result.fileCount} files, ${result.totalBytes} bytes, manifest sha256 ${result.manifestSha256}); rebuilds from ${values.source}`);
+    else for (const e of result.errors) console.error(`FAIL ${e.code} ${e.path}: ${e.message}`);
+    process.exit(result.ok ? 0 : 1);
+  }
   if (values['reissue-of'] !== undefined) {
     if (!values['reissue-of']) usage('--reissue-of needs <old-packet-dir>');
     const result = await verifyReissue(resolve(positionals[0]), resolve(values['reissue-of']));

@@ -73,7 +73,7 @@ When working without a profile or targeting an explicit `--root <store>`:
 
 ```sh
 canon build <report.json> --out <packet-dir> [--receipt <build-receipt.json>] [--render-policy 1|2] [--reissue-of <old-packet-dir>]
-canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir>]
+canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir> | --source <report.json>]
 canon build-site <site-input.json> --out <bundle-dir> [--receipt <build-receipt.json>]
 canon verify-site <bundle-dir> [--json]
 canon publish <dir> [--root <store>] [--build-receipt <file>]
@@ -87,6 +87,11 @@ also on `canon brief`) re-typesets an existing edition from the same source: the
 packet, refuses unless its source digest matches, and records `manifest.report.reissueOf`. `canon verify
 <new> --reissue-of <old>` then checks both packets, the relation, equal source digests, byte-identical
 `report.md` and the same evidence; it exits non-zero on any mismatch.
+
+A policy/1 packet does not carry its source, so `canon verify` alone cannot tell whether its page and
+`report.md` say the source's words. `canon verify <packet> --source <report.json>` rebuilds the packet
+from that source and requires every file to be byte-identical. It exits non-zero when the source is not
+the packet's source or any file differs. A policy/2 packet needs no `--source`: verify always rebuilds it.
 
 ## 5. Output Contract
 

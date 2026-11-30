@@ -313,6 +313,11 @@ Components follow BRIEF §2 and §3:
     verifier rules cannot be tightened. Every policy/1 packet admitted before the switch, or later
     with the override, therefore keeps that weakness, and an alias may still point at it. The gate
     stops new policy/1 packets from entering a store silently; it does not make old ones trustworthy.
+    Since 2026-11-30, `canon verify <packet> --source <report.json>` closes this for one packet whose
+    source is at hand. It rebuilds the packet from that source, with the packet's own stylesheet,
+    fonts and recorded `manifest.build` tool, and requires every file and the manifest identity to be
+    byte-identical. It is opt-in, adds no rule to `src/packet/verify.mjs` and changes no content ID,
+    so the freeze holds. A policy/1 packet whose source is lost keeps the weakness.
   - The gate is a guardrail for the operator, not a boundary against the operator. Anyone who can run
     the CLI can pass the override, and the receipt records that they did.
   - Provider stores (the Cloudflare worker, AWS) do not verify, so the protocol's check is their only

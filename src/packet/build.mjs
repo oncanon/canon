@@ -184,15 +184,18 @@ function mediaTypeFor(path) {
 
 // Pure: validated report + loaded bytes -> packet file map and manifest.
 // `tool` is this build's TOOL; reproduction passes a packet's recorded manifest.build
-// values (render-policy/2 only) so it can rebuild that packet byte for byte.
+// values so it can rebuild that packet byte for byte (render-policy/2 verify, and
+// `canon verify --source` for render-policy/1).
 export function assemblePacket(report, { evidenceBytes, stylesheetBytes, fontAssets = [], renderPolicy = DEFAULT_RENDER_POLICY, lockups = { ui: null, display: null }, reissueOf = null, tool = TOOL }) {
-  if (tool !== TOOL && renderPolicy !== RENDER_POLICY_2) throw new BuildError('internal', 'a recorded tool applies only to render-policy/2 reproduction');
   // R11 build metadata: a policy/2 packet is sealed only by canon, under a known security
-  // policy, at a strict semver version (the verifier refuses anything else).
-  if (renderPolicy === RENDER_POLICY_2) {
+  // policy, at a strict semver version (the verifier refuses anything else). A recorded
+  // render-policy/1 tool is held to the same rules.
+  if (renderPolicy === RENDER_POLICY_2 || tool !== TOOL) {
     if (tool?.name !== TOOL.name) throw new BuildError('build-metadata', `tool must be ${JSON.stringify(TOOL.name)}, got ${JSON.stringify(tool?.name)}`);
     if (!SECURITY_POLICIES.includes(tool?.securityPolicy)) throw new BuildError('build-metadata', `securityPolicy must be one of ${SECURITY_POLICIES.join(', ')}, got ${JSON.stringify(tool?.securityPolicy)}`);
     if (typeof tool?.version !== 'string' || !BUILD_VERSION_RE_2.test(tool.version)) throw new BuildError('build-metadata', `version must be strict semver major.minor.patch with no leading zeros, got ${JSON.stringify(tool?.version)}`);
+  }
+  if (renderPolicy === RENDER_POLICY_2) {
     // R11: verify rebuilds a policy/2 packet from reproductionRenderInputs(), so a packet
     // sealed from any other renderer input (a stylesheet override, another marks directory,
     // different fonts) would fail its own verify. Refuse every input whose value differs
@@ -272,7 +275,7 @@ export function assemblePacket(report, { evidenceBytes, stylesheetBytes, fontAss
 
   const html = renderPolicy === RENDER_POLICY_2
     ? renderIndexHtmlV2(report, { evidenceIndex, stylesheetHref, sourceSha256, lockups, tool })
-    : renderIndexHtml(report, { evidenceIndex, stylesheetHref, sourceSha256 });
+    : renderIndexHtml(report, { evidenceIndex, stylesheetHref, sourceSha256, tool });
   const htmlBytes = Buffer.from(html, 'utf8');
   if (htmlBytes.length > LIMITS.renderedHtmlBytes) throw new BuildError('limit', `rendered HTML is ${htmlBytes.length} bytes; limit ${LIMITS.renderedHtmlBytes}`);
   addFile('index.html', htmlBytes, 'entry');

@@ -1,0 +1,109 @@
+// `canon verify <packet> --source <report.json>` for render-policy/1 packets. A policy/1 packet
+// carries no source, so verify's independent rules cannot tell whether index.html and report.md
+// say the source's words (render-policy-2.md "Known limits"). Each defect below is resealed
+// (inventory, content ID, checksums) so the plain verify passes, and the test requires that only
+// the rebuild from the given source refuses it. The red controls RV126-RV130 disable each part.
+import assert from 'node:assert/strict';
+import { cp, readFile, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { join, relative } from 'node:path';
+import test from 'node:test';
+import { buildPacket, loadRenderInputs } from '../../src/packet/build.mjs';
+import { reproducePolicy1Packet, verifyPacketFull, verifyPacketWithSource } from '../../src/packet/reproduce.mjs';
+import { TOOL } from '../../src/policy.mjs';
+import { FIXTURE, REPO, resealBundle, runCli, tempDir } from '../helpers.mjs';
+
+const P1 = 'render-policy/1';
+const SOURCES = [
+  FIXTURE,
+  join(REPO, 'fixtures/report/views-demo.report.json'),
+  join(REPO, 'fixtures/specimen-v2/canon-specimen-v2.report.json'),
+];
+const fmt = (errors) => errors.map((e) => `${e.code} ${e.path}: ${e.message}`).join('\n');
+
+async function build(t, source = FIXTURE, options = {}) {
+  const out = join(await tempDir(t, 'canon-rv-src'), 'p');
+  await buildPacket({ reportPath: source, outDir: out, renderPolicy: P1, ...options });
+  return out;
+}
+
+// A copy of the packet with the first `from` in `file` replaced by `to`, resealed.
+async function resealedChange(t, packet, file, from, to) {
+  const dir = join(await tempDir(t, 'canon-rv-src-mut'), 'p');
+  await cp(packet, dir, { recursive: true });
+  const text = await readFile(join(dir, file), 'utf8');
+  assert.ok(text.includes(from), `${file} must contain ${JSON.stringify(from)}`);
+  await writeFile(join(dir, file), text.replace(from, to));
+  await resealBundle(dir);
+  return dir;
+}
+
+test('[RV-SRC] render-policy/1 packets rebuild from their source (three fixtures, a house stylesheet)', async (t) => {
+  for (const source of SOURCES) {
+    const r = await verifyPacketWithSource(await build(t, source), source);
+    assert.equal(r.ok, true, `${relative(REPO, source)}:\n${fmt(r.errors)}`);
+  }
+  // Policy/1 accepts a stylesheet override; the rebuild reads the stylesheet the packet carries.
+  const house = Buffer.concat([(await loadRenderInputs(P1)).stylesheetBytes, Buffer.from('\n/* house stylesheet */\n')]);
+  const r = await verifyPacketWithSource(await build(t, FIXTURE, { stylesheetBytes: house }), FIXTURE);
+  assert.equal(r.ok, true, fmt(r.errors));
+});
+
+for (const file of ['index.html', 'report.md']) {
+  test(`[RV-SRC] a resealed word change in ${file} passes verify and fails --source`, async (t) => {
+    const dir = await resealedChange(t, await build(t), file, 'immutable', 'mutable');
+    assert.equal((await verifyPacketFull(dir)).ok, true, 'the independent rules alone must not see the change');
+    const r = await verifyPacketWithSource(dir, FIXTURE);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['reproduction', file]], fmt(r.errors));
+  });
+}
+
+test('[RV-SRC] a packet sealed by another canon version rebuilds with its recorded manifest.build values', async (t) => {
+  // Build in a private copy whose package.json carries another version, so that version is
+  // rendered into index.html by the real renderer, not patched in afterwards.
+  const other = TOOL.version === '9.9.9' ? '9.9.8' : '9.9.9';
+  const tree = await tempDir(t, 'canon-rv-src-version');
+  await cp(join(REPO, 'src'), join(tree, 'src'), { recursive: true });
+  const pkg = JSON.parse(await readFile(join(REPO, 'package.json'), 'utf8'));
+  await writeFile(join(tree, 'package.json'), `${JSON.stringify({ ...pkg, version: other }, null, 2)}\n`);
+  await writeFile(join(tree, 'run.mjs'), "import { buildPacket } from './src/packet/build.mjs';\nawait buildPacket({ reportPath: process.argv[2], outDir: process.argv[3], renderPolicy: 'render-policy/1' });\n");
+  const out = join(tree, 'p');
+  const run = spawnSync(process.execPath, [join(tree, 'run.mjs'), FIXTURE, out], { cwd: tree, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const manifest = JSON.parse(await readFile(join(out, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.build.version, other);
+  assert.ok((await readFile(join(out, 'index.html'), 'utf8')).includes(`canon ${other}`), 'the other version must be in the page');
+  const r = await verifyPacketWithSource(out, FIXTURE);
+  assert.equal(r.ok, true, fmt(r.errors));
+});
+
+test('[RV-SRC] a source that is not the packet\'s source is refused by its digest', async (t) => {
+  const r = await reproducePolicy1Packet(await build(t), await readFile(SOURCES[1]), { label: 'views-demo' });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.errors.map((e) => e.path), ['manifest.json#/report/sourceSha256'], fmt(r.errors));
+  assert.match(r.errors[0].message, /views-demo is not this packet's source/);
+});
+
+test('[RV-SRC] --source refuses a render-policy/2 packet, and is refused together with --reissue-of', async (t) => {
+  const p2 = join(await tempDir(t, 'canon-rv-src-p2'), 'p');
+  await buildPacket({ reportPath: FIXTURE, outDir: p2, renderPolicy: 'render-policy/2' });
+  const r = await verifyPacketWithSource(p2, FIXTURE);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.errors.map((e) => e.path), ['manifest.json#/build/renderPolicy'], fmt(r.errors));
+  const both = runCli(['verify', p2, '--source', FIXTURE, '--reissue-of', p2]);
+  assert.equal(both.status, 2, both.stderr);
+  assert.match(both.stderr, /--source and --reissue-of are separate checks/);
+});
+
+test('[RV-SRC] canon verify --source exits 0 on a match and 1 on a resealed change', async (t) => {
+  const packet = await build(t);
+  const ok = runCli(['verify', packet, '--source', FIXTURE]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^OK sha256-[0-9a-f]{64} .*; rebuilds from /);
+  const changed = await resealedChange(t, packet, 'index.html', 'immutable', 'mutable');
+  assert.equal(runCli(['verify', changed]).status, 0, 'plain verify passes the resealed change');
+  const bad = runCli(['verify', changed, '--source', FIXTURE]);
+  assert.equal(bad.status, 1, bad.stdout);
+  assert.match(bad.stderr, /^FAIL reproduction index\.html: index\.html differs from the rebuild of /);
+});

@@ -19,7 +19,7 @@
     "summary": "Low-level steps, each checkable alone.",
     "lines": [
       "canon build <report.json> --out <dir> [--receipt <file>] [--render-policy 1|2] [--reissue-of <packet-dir>]",
-      "canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir>]",
+      "canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir> | --source <report.json>]",
       "canon build-site <site-input.json> --out <dir> [--receipt <file>]",
       "canon verify-site <bundle-dir> [--json]",
       "canon build-docs <manifest.doc-set.json> --out <dir> [--receipt <file>]",
