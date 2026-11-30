@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/oncanon/canon/compare/v0.1.2...v0.1.3) (2026-11-30)
+
+
+### Bug Fixes
+
+* **test:** name pandoc in every sitrep test's failure when it's missing ([c577b5f](https://github.com/oncanon/canon/commit/c577b5fe52f77f743aa03cf53c4d82b5bcd5b9b1))
+
 ## [0.1.2](https://github.com/oncanon/canon/compare/v0.1.1...v0.1.2) (2026-11-25)
 
 
