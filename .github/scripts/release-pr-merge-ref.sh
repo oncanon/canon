@@ -8,15 +8,19 @@
 # Environment:
 #   GH_TOKEN   token that can read pull requests (required)
 #   REPO       owner/name (required)
-#   BASE_SHA   the main commit the release PR must merge onto (required)
+#   BASE_SHA   the main commit the release PR must merge onto (default: main's current head).
+#              Not the event commit: release.yml pushes the appcast commit to main with
+#              GITHUB_TOKEN, which moves main without starting a run.
 #   LABEL      release PR label (default: "autorelease: pending")
 #   PR_NUMBER  use this PR instead of searching by label (for local checks)
 #   ATTEMPTS   polls before giving up (default: 24); INTERVAL seconds between polls (default: 5)
-# Output (to $GITHUB_OUTPUT when set, else stdout): found=true|false, number=N, sha=<merge commit>
+# Output (to $GITHUB_OUTPUT when set, else stdout): found=true|false, number=N, head=<PR head>,
+# base=<BASE_SHA>, sha=<merge commit>
 # Exit status: 0 when no release PR is open or a valid merge commit was found; 1 otherwise.
 set -euo pipefail
 
-: "${REPO:?REPO is required}" "${BASE_SHA:?BASE_SHA is required}"
+: "${REPO:?REPO is required}"
+BASE_SHA="${BASE_SHA:-$(gh api "repos/$REPO/commits/main" --jq .sha)}"
 LABEL="${LABEL:-autorelease: pending}"
 ATTEMPTS="${ATTEMPTS:-24}"
 INTERVAL="${INTERVAL:-5}"
@@ -57,7 +61,7 @@ for ((i = 1; i <= ATTEMPTS; i++)); do
     parents="$(gh api "repos/$REPO/commits/$merge" --jq '[.parents[].sha] | join(" ")')"
     if [[ "$parents" == "$BASE_SHA $head" ]]; then
       echo "PR #$number (head $head) merged onto $BASE_SHA is $merge."
-      { echo "found=true"; echo "number=$number"; echo "sha=$merge"; } >> "$out"
+      { echo "found=true"; echo "number=$number"; echo "head=$head"; echo "base=$BASE_SHA"; echo "sha=$merge"; } >> "$out"
       exit 0
     fi
     echo "Attempt $i: merge commit $merge has parents [$parents], expected [$BASE_SHA $head]."

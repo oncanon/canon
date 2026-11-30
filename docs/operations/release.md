@@ -4,7 +4,7 @@ Canon ships as one SemVer version for the `canon` CLI and Canon.app. Three workf
 
 | Workflow | Runs on | Does |
 |---|---|---|
-| `.github/workflows/release-please.yml` | push to `main` | Keeps one open release PR (`chore(release): vX.Y.Z`) with the next version and `CHANGELOG.md`. Merging it tags `vX.Y.Z`, creates the GitHub Release as a draft and calls `release.yml`. |
+| `.github/workflows/release-please.yml` | push to `main`; dispatched by itself on `main` | Keeps one open release PR (`chore(release): vX.Y.Z`) with the next version and `CHANGELOG.md`, tests it merged onto `main`, and merges it when the tests pass. The next run tags `vX.Y.Z`, creates the GitHub Release as a draft and calls `release.yml`. |
 | `.github/workflows/release.yml` | called by release-please, or run by hand with a tag | Tests; packs the CLI; builds, signs, notarizes and staples Canon.app; signs the zip for Sparkle; checks every write it is about to make; attaches both files and publishes the draft; adds the appcast item; updates the Homebrew tap; redeploys the site. |
 | `.github/workflows/site.yml` | push to `main`, pull requests, called by `release.yml` | Builds `web/` and uploads `web/dist` to the Cloudflare project `oncanon` with wrangler (production on `main`, previews on PRs). |
 
@@ -25,9 +25,38 @@ version to `0.1.0` (without it, release-please starts at `1.0.0`). Any `feat:` o
 starts it, so at go-live the single fresh commit MUST have one of those types, for example
 `feat: Canon 0.1.0, first public release`.
 
-The release PR is opened by `GITHUB_TOKEN`, so GitHub runs no workflows on it: it gets no CI
-checks. A branch rule that requires checks on `main` blocks that PR unless release-please gets a
+## Every `feat:` or `fix:` ships
+
+Finished work is not held back. On each push to `main`, `release-please.yml` does this:
+
+1. `release-please` opens or updates the release PR. When a release PR was just merged, it tags
+   `vX.Y.Z` instead, and `release` calls `release.yml`.
+2. `find-release-pr` runs after `release` (or when there is no release). It finds the open PR by its
+   `autorelease: pending` label and waits for GitHub's merge commit of that PR onto `main`'s current
+   head. That is not always the pushed commit: `release.yml` pushes the appcast commit to `main`
+   with `GITHUB_TOKEN`, which starts no run.
+3. `test-release-pr` runs `test.yml` on that merge commit.
+4. When the tests pass, `merge-release-pr` merges the PR by rebase
+   (`.github/scripts/merge-release-pr.sh`). It merges only when `main` is still the tested commit
+   and the PR head is still the tested head. When `main` moved, it warns and does not merge; the
+   next push tests the PR again.
+5. The merge is a `GITHUB_TOKEN` push, which starts no workflow run, so the script dispatches
+   `release-please.yml` on `main`. That run is step 1 with a merged release PR.
+
+A push that lands in the seconds between the check in step 4 and the merge is tagged without a
+test of the combined tree. `release.yml` tests the tag again before anything is published.
+
+If a release PR is merged but no tag follows (the dispatch failed), start the run by hand:
+`gh workflow run release-please.yml -R oncanon/canon --ref main`. Re-running the failed
+`merge-release-pr` job does the same.
+
+The release PR is opened by `GITHUB_TOKEN`, so GitHub runs no `pull_request` workflows on it. Step 3
+is its CI. A branch rule that requires checks on `main` blocks that PR unless release-please gets a
 GitHub App token or a fine-grained token instead (`token:` input in `release-please.yml`).
+
+To hold releases (for example during an incident), disable the workflow:
+`gh workflow disable release-please.yml -R oncanon/canon`. Work still merges to `main`; the first
+push to `main` after `gh workflow enable` releases all of it in one version.
 
 ## What a release publishes
 
