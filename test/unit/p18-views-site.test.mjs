@@ -384,6 +384,13 @@ function assertStateDrawing(name, block, svg, portGap) {
       const backward = rowOf(t.to) < rowOf(t.from);
       assert.ok(backward ? laneX < from.x : laneX > from.x + from.w, `${name}: lane edge ${i + 1} must run on the ${backward ? 'left' : 'right'}`);
       assert.ok(e.arrow.slice(1).every(([x]) => (backward ? x < end[0] : x > end[0])), `${name}: lane edge ${i + 1} must point into its to-state`);
+      // The pill sits on the middle of its lane's vertical run, so a reader finds it halfway
+      // between the two states it joins. The renderer puts the label baseline 4px below the
+      // midpoint and the 16px pill 11px above that baseline, so the pill centre is 1px below it.
+      const [laneTop, laneBottom] = [e.pts[1][1], e.pts[2][1]].sort((a, b) => a - b);
+      const [pillCx, pillCy] = [pills[i].x + pills[i].w / 2, pills[i].y + pills[i].h / 2];
+      assert.ok(Math.abs(pillCx - laneX) <= 0.1, `${name}: lane pill ${i + 1} must be centred on its lane (x ${pillCx} vs ${laneX})`);
+      assert.ok(Math.abs(pillCy - ((laneTop + laneBottom) / 2 + 1)) <= 0.1, `${name}: lane pill ${i + 1} must sit at the middle of its lane (y ${pillCy}, lane ${laneTop}..${laneBottom})`);
     }
   }
 
