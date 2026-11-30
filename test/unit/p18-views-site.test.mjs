@@ -80,7 +80,7 @@ test('[P18] two states with the same label are rejected (the outputs name states
 
 test('[P18] a state or transition label with leading or trailing whitespace is rejected', () => {
   const ok = [{ id: 'a', label: 'A', initial: true }, { id: 'b', label: 'B' }];
-  for (const bad of ['A ', ' A', 'A\u00a0']) {
+  for (const bad of ['A ', ' A', 'A\u00a0', 'A\u3000', '\u1680A', 'A\u2009', 'A\u200b', '\u2060A', 'A\u3164', 'A\u2800', 'A\u00ad']) {
     const codes = codesFor(state([{ ...ok[0], label: bad }, ok[1]], [{ from: 'a', to: 'b', label: 'go' }]));
     assert.ok(codes.includes('pattern'), `state label ${JSON.stringify(bad)} was accepted`);
   }
@@ -88,6 +88,15 @@ test('[P18] a state or transition label with leading or trailing whitespace is r
     assert.ok(codesFor(state(ok, [{ from: 'a', to: 'b', label: bad }])).includes('pattern'), `transition label ${JSON.stringify(bad)} was accepted`);
   }
   assert.deepEqual(codesFor(state([{ ...ok[0], label: 'A b' }, ok[1]], [{ from: 'a', to: 'b', label: 'g o' }])), []);
+});
+
+test('[P18] two state labels that look the same are duplicates, and so are two such transitions', () => {
+  for (const [x, y] of [['a b', 'a  b'], ['a b', 'a\u00a0b'], ['Run', 'R\u200bun'], ['Ru n', 'Ru\u3164 n']]) {
+    const codes = codesFor(state([{ id: 'a', label: x, initial: true }, { id: 'b', label: y }], [{ from: 'a', to: 'b', label: 'go' }]));
+    assert.ok(codes.includes('duplicate-label'), `${JSON.stringify(x)} and ${JSON.stringify(y)} were both accepted`);
+  }
+  const codes = codesFor(state([{ id: 'a', label: 'A', initial: true }, { id: 'b', label: 'B' }], [{ from: 'a', to: 'b', label: 'g o' }, { from: 'a', to: 'b', label: 'g  o' }]));
+  assert.ok(codes.includes('duplicate-transition'));
 });
 
 // A label that ends in " (final)" must not read as a final state in the Markdown.
@@ -274,44 +283,49 @@ test('[P18] a 7-state diagram with a self-loop and a wrapped name builds, verifi
   assert.equal((await verifySiteBundle(dir)).ok, false, 'a moved lane edge was accepted');
 });
 
-// Drawn geometry, read back from the SVG so the check does not depend on the layout code:
-// no edge segment enters a state box, no label pill overlaps a box, and every pill is
-// painted after every box (so a box can never hide a label).
-function stateSvgGeometry(svg) {
-  const num = (v) => Number(v);
-  const attrs = (tag) => Object.fromEntries([...tag.matchAll(/([a-z][a-z0-9-]*)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
-  const boxes = [];
-  const pills = [];
-  const segments = [];
-  let lastBoxAt = -1;
-  let firstPillAt = Infinity;
-  for (const m of svg.matchAll(/<(rect|line|path)\b[^>]*>/g)) {
-    const a = attrs(m[0]);
-    if (m[1] === 'rect' && a.class === 'svg-node__box') {
-      boxes.push({ x: num(a.x), y: num(a.y), w: num(a.width), h: num(a.height) });
-      lastBoxAt = m.index;
-    } else if (m[1] === 'rect' && a.class === 'svg-edge-pill') {
-      pills.push({ x: num(a.x), y: num(a.y), w: num(a.width), h: num(a.height) });
-      firstPillAt = Math.min(firstPillAt, m.index);
-    } else if (m[1] === 'line' && a.class === 'svg-edge') {
-      segments.push([[num(a.x1), num(a.y1)], [num(a.x2), num(a.y2)]]);
-    } else if (m[1] === 'path' && a.class === 'svg-edge') {
-      // M/H/V/L/C commands: walk every point (curve control points included) as a polyline.
-      const tokens = a.d.match(/[A-Za-z]|-?[0-9.]+/g);
-      let cur = null;
-      let cmd = null;
-      const pts = [];
-      for (let i = 0; i < tokens.length;) {
-        if (/[A-Za-z]/.test(tokens[i])) { cmd = tokens[i]; i += 1; continue; }
-        if (cmd === 'H') cur = [num(tokens[i++]), cur[1]];
-        else if (cmd === 'V') cur = [cur[0], num(tokens[i++])];
-        else { cur = [num(tokens[i]), num(tokens[i + 1])]; i += 2; }
-        pts.push(cur);
-      }
-      for (let i = 1; i < pts.length; i += 1) segments.push([pts[i - 1], pts[i]]);
-    }
+// Drawn geometry and meaning, read back from the SVG so the check does not depend on the
+// layout code. It proves what a reader relies on: the top box is the initial state; each
+// edge starts and ends on its own states' boxes; a lane edge's pill shows its own row
+// number in the transition list; back edges run on the left; no edge enters a box; no
+// pill overlaps a box or another pill; no two edges share a line; ports on one box side
+// stay at least 12px apart; and pills are painted after every box.
+const num = (v) => Number(v);
+const svgAttrs = (tag) => Object.fromEntries([...tag.matchAll(/([a-z][a-z0-9-]*)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+
+function pathPoints(d) {
+  const tokens = d.match(/[A-Za-z]|-?[0-9.]+/g);
+  let cur = null;
+  let cmd = null;
+  const pts = [];
+  for (let i = 0; i < tokens.length;) {
+    if (/[A-Za-z]/.test(tokens[i])) { cmd = tokens[i]; i += 1; continue; }
+    if (cmd === 'H') cur = [num(tokens[i++]), cur[1]];
+    else if (cmd === 'V') cur = [cur[0], num(tokens[i++])];
+    else { cur = [num(tokens[i]), num(tokens[i + 1])]; i += 2; }
+    pts.push(cur);
   }
-  return { boxes, pills, segments, pillsAfterBoxes: firstPillAt > lastBoxAt };
+  return pts;
+}
+
+function parseStateSvg(svg) {
+  const groups = (cls) => [...svg.matchAll(new RegExp(`<g class="${cls}">([\\s\\S]*?)</g>`, 'g'))];
+  const edges = groups('svg-edge-group').map((m) => {
+    const body = m[1].match(/<(line|path) class="svg-edge"[^>]*>/);
+    const a = svgAttrs(body[0]);
+    const pts = body[1] === 'line' ? [[num(a.x1), num(a.y1)], [num(a.x2), num(a.y2)]] : pathPoints(a.d);
+    const arrow = svgAttrs(m[1].match(/<polygon class="svg-arrow"[^>]*>/)[0]).points.split(' ').map((p) => p.split(',').map(num));
+    return { kind: body[1], pts, arrow };
+  });
+  const boxes = groups('svg-node').map((m) => {
+    const a = svgAttrs(m[1].match(/<rect class="svg-node__box"[^>]*>/)[0]);
+    const title = [...m[1].matchAll(/<text class="svg-node__title"[^>]*>([^<]*)<\/text>/g)].map((t) => t[1]).join(' ');
+    return { x: num(a.x), y: num(a.y), w: num(a.width), h: num(a.height), title, at: m.index };
+  });
+  const pills = groups('svg-edge-label-group').map((m) => {
+    const a = svgAttrs(m[1].match(/<rect class="svg-edge-pill"[^>]*>/)[0]);
+    return { x: num(a.x), y: num(a.y), w: num(a.width), h: num(a.height), text: m[1].match(/<text class="svg-edge-label"[^>]*>([^<]*)<\/text>/)[1], at: m.index };
+  });
+  return { edges, boxes, pills };
 }
 
 function segmentEntersBox([[x1, y1], [x2, y2]], b) {
@@ -332,46 +346,147 @@ function segmentEntersBox([[x1, y1], [x2, y2]], b) {
 }
 
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const onSide = ([x, y], b) => (x === b.x || x === b.x + b.w) && y > b.y && y < b.y + b.h;
 
-test('[P18] a state diagram never draws an edge through a box or a label under a box', async () => {
+function assertStateDrawing(name, block, svg, portGap) {
+  const { edges, boxes, pills } = parseStateSvg(svg);
+  const coords = [...edges.flatMap((e) => [...e.pts, ...e.arrow].flat()), ...[...boxes, ...pills].flatMap((r) => [r.x, r.y, r.w, r.h])];
+  assert.ok(coords.length > 0 && coords.every(Number.isFinite), `${name}: the SVG geometry must parse`);
+  assert.equal(boxes.length, block.states.length, `${name}: one box per state`);
+  assert.equal(edges.length, block.transitions.length, `${name}: one edge per transition`);
+  assert.equal(pills.length, block.transitions.length, `${name}: one pill per transition`);
+  assert.ok(Math.min(...pills.map((p) => p.at)) > Math.max(...boxes.map((b) => b.at)), `${name}: pills must be painted after every box`);
+
+  const ordered = [...boxes].sort((a, b) => a.y - b.y);
+  assert.equal(ordered[0].title, block.states.find((s) => s.initial).label, `${name}: the top box must be the initial state`);
+  const boxOf = new Map(block.states.map((s) => [s.id, boxes.find((b) => b.title === s.label)]));
+  const rowOf = (id) => ordered.indexOf(boxOf.get(id));
+
+  for (const [i, t] of block.transitions.entries()) {
+    const e = edges[i];
+    const from = boxOf.get(t.from);
+    const to = boxOf.get(t.to);
+    const start = e.pts[0];
+    const end = e.pts[e.pts.length - 1];
+    // A straight line stops 3px short so its arrowhead's tip lands on the box top.
+    assert.deepEqual(e.arrow[0], e.kind === 'line' ? [end[0], to.y] : end, `${name}: edge ${i + 1}'s arrowhead must sit on its to-state`);
+    if (e.kind === 'line') {
+      assert.equal(rowOf(t.to), rowOf(t.from) + 1, `${name}: a straight edge ${i + 1} must join neighbouring rows`);
+      assert.equal(start[1], from.y + from.h, `${name}: straight edge ${i + 1} must leave the bottom of its from-state`);
+      assert.equal(end[1], to.y - 3, `${name}: straight edge ${i + 1} must stop at its to-state`);
+      assert.ok(e.arrow.slice(1).every(([, y]) => y < to.y), `${name}: straight edge ${i + 1} must point down`);
+      assert.ok(pills[i].text === t.label || (pills[i].text.endsWith('…') && t.label.startsWith(pills[i].text.slice(0, -1))), `${name}: pill ${i + 1} must carry its label`);
+    } else {
+      assert.equal(pills[i].text, String(i + 1), `${name}: lane pill ${i + 1} must show its row number in the transition list`);
+      assert.ok(onSide(start, from), `${name}: lane edge ${i + 1} must start on its from-state`);
+      assert.ok(onSide(end, to), `${name}: lane edge ${i + 1} must end on its to-state`);
+      const laneX = e.pts[1][0];
+      const backward = rowOf(t.to) < rowOf(t.from);
+      assert.ok(backward ? laneX < from.x : laneX > from.x + from.w, `${name}: lane edge ${i + 1} must run on the ${backward ? 'left' : 'right'}`);
+      assert.ok(e.arrow.slice(1).every(([x]) => (backward ? x < end[0] : x > end[0])), `${name}: lane edge ${i + 1} must point into its to-state`);
+    }
+  }
+
+  const segments = edges.flatMap((e, ei) => e.pts.slice(1).map((p, k) => ({ ei, s: [e.pts[k], p] })));
+  for (const { ei, s } of segments) {
+    for (const [bi, box] of boxes.entries()) {
+      assert.ok(!segmentEntersBox(s, box), `${name}: a segment of edge ${ei + 1} ${JSON.stringify(s)} enters box ${bi}`);
+    }
+  }
+  for (const a of segments) {
+    for (const b of segments) {
+      if (a.ei >= b.ei) continue;
+      const [[ax1, ay1], [ax2, ay2]] = a.s;
+      const [[bx1, by1], [bx2, by2]] = b.s;
+      const shared = (ax1 === ax2 && bx1 === bx2 && ax1 === bx1 && Math.min(Math.max(ay1, ay2), Math.max(by1, by2)) - Math.max(Math.min(ay1, ay2), Math.min(by1, by2)) > 0)
+        || (ay1 === ay2 && by1 === by2 && ay1 === by1 && Math.min(Math.max(ax1, ax2), Math.max(bx1, bx2)) - Math.max(Math.min(ax1, ax2), Math.min(bx1, bx2)) > 0);
+      assert.ok(!shared, `${name}: edges ${a.ei + 1} and ${b.ei + 1} share a line`);
+    }
+  }
+  for (const [pi, pill] of pills.entries()) {
+    for (const [bi, box] of boxes.entries()) assert.ok(!overlaps(pill, box), `${name}: pill ${pi + 1} overlaps box ${bi}`);
+    for (const [qi, other] of pills.entries()) if (qi > pi) assert.ok(!overlaps(pill, other), `${name}: pills ${pi + 1} and ${qi + 1} overlap`);
+  }
+  for (const box of boxes) {
+    for (const sideX of [box.x, box.x + box.w]) {
+      const ys = edges.flatMap((e) => (e.kind === 'path' ? [e.pts[0], e.pts[e.pts.length - 1]] : []))
+        .filter(([x, y]) => x === sideX && y > box.y && y < box.y + box.h).map(([, y]) => y).sort((a, b) => a - b);
+      for (let k = 1; k < ys.length; k += 1) assert.ok(ys[k] - ys[k - 1] >= portGap - 0.11, `${name}: ports on "${box.title}" are ${ys[k] - ys[k - 1]}px apart`);
+    }
+  }
+}
+
+const SEVEN_STATES = [
+  { id: 'idle', label: 'Idle', initial: true },
+  { id: 'queued', label: 'Queued' },
+  { id: 'running', label: 'Running the long-named job step' },
+  { id: 'backoff', label: 'Backoff' },
+  { id: 'retrying', label: 'Retrying' },
+  { id: 'done', label: 'Done', final: true },
+  { id: 'failed', label: 'Failed', final: true },
+];
+const SEVEN_TRANSITIONS = [
+  { from: 'idle', to: 'queued', label: 'submit' },
+  { from: 'queued', to: 'running', label: 'pick' },
+  { from: 'running', to: 'running', label: 'heartbeat' },
+  { from: 'running', to: 'backoff', label: 'transient failure' },
+  { from: 'backoff', to: 'retrying', label: 'timer' },
+  { from: 'retrying', to: 'queued', label: 'requeue' },
+  { from: 'running', to: 'done', label: 'finish' },
+  { from: 'retrying', to: 'failed', label: 'give up' },
+  { from: 'idle', to: 'idle', label: 'poll' },
+];
+// Initial state last in input order, parallel edges, four self-loops on one state, and
+// back edges that span the same rows, so lanes, ports and box growth are all exercised.
+const CROWDED = state([
+  { id: 'b', label: 'Busy' },
+  { id: 'z', label: 'Zed', final: true },
+  { id: 'a', label: 'Start', initial: true },
+], [
+  { from: 'a', to: 'b', label: 'go' },
+  { from: 'a', to: 'b', label: 'go again' },
+  { from: 'a', to: 'b', label: 'go a third time with a label long enough to be clamped' },
+  ...['tick', 'tock', 'tack', 'tuck'].map((label) => ({ from: 'b', to: 'b', label })),
+  { from: 'b', to: 'a', label: 'back' },
+  { from: 'b', to: 'a', label: 'back again' },
+  { from: 'a', to: 'z', label: 'skip' },
+  { from: 'b', to: 'z', label: 'end' },
+]);
+
+test('[P18] a state diagram draws what the ledger says, with no edge through a box and no hidden label', async () => {
   const { renderStateDiagram } = await import('../../src/render/svg-diagram.mjs');
   const site = JSON.parse(await readFile(SITE_FIXTURE, 'utf8'));
   const demo = site.items[0].blocks.find((b) => b.type === 'diagram' && b.kind === 'state');
-  const seven = state([
-    { id: 'idle', label: 'Idle', initial: true },
-    { id: 'queued', label: 'Queued' },
-    { id: 'running', label: 'Running the long-named job step' },
-    { id: 'backoff', label: 'Backoff' },
-    { id: 'retrying', label: 'Retrying' },
-    { id: 'done', label: 'Done', final: true },
-    { id: 'failed', label: 'Failed', final: true },
-  ], [
-    { from: 'idle', to: 'queued', label: 'submit' },
-    { from: 'queued', to: 'running', label: 'pick' },
-    { from: 'running', to: 'running', label: 'heartbeat' },
-    { from: 'running', to: 'backoff', label: 'transient failure' },
-    { from: 'backoff', to: 'retrying', label: 'timer' },
-    { from: 'retrying', to: 'queued', label: 'requeue' },
-    { from: 'running', to: 'done', label: 'finish' },
-    { from: 'retrying', to: 'failed', label: 'give up' },
-    { from: 'idle', to: 'idle', label: 'poll' },
-  ]);
-  for (const [name, block] of [['views-demo', demo], ['7-state', seven]]) {
-    const g = stateSvgGeometry(renderStateDiagram(block));
-    assert.equal(g.boxes.length, block.states.length, `${name}: one box per state`);
-    assert.equal(g.pills.length, block.transitions.length, `${name}: one pill per transition`);
-    const coords = [...g.segments.flat(2), ...[...g.boxes, ...g.pills].flatMap((r) => [r.x, r.y, r.w, r.h])];
-    assert.ok(g.segments.length >= block.transitions.length && coords.every(Number.isFinite), `${name}: the SVG geometry must parse`);
-    assert.ok(g.pillsAfterBoxes, `${name}: pills must be painted after every box`);
-    for (const [si, seg] of g.segments.entries()) {
-      for (const [bi, box] of g.boxes.entries()) {
-        assert.ok(!segmentEntersBox(seg, box), `${name}: edge segment ${si} ${JSON.stringify(seg)} enters box ${bi}`);
-      }
-    }
-    for (const [pi, pill] of g.pills.entries()) {
-      for (const [bi, box] of g.boxes.entries()) {
-        assert.ok(!overlaps(pill, box), `${name}: pill ${pi} overlaps box ${bi}`);
-      }
-    }
+  for (const [name, block] of [['views-demo', demo], ['7-state', state(SEVEN_STATES, SEVEN_TRANSITIONS)], ['crowded', CROWDED]]) {
+    assert.deepEqual(codesFor(block), [], `${name} must be a valid block`);
+    // The minimum port spacing is fixed here, not read from the renderer, so a renderer
+    // change cannot lower its own bar.
+    assertStateDrawing(name, block, renderStateDiagram(block), 12);
   }
+});
+
+test('[P18] the crowded state diagram builds and verifies, and a flipped lane arrow is rejected', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'canon-p18-crowded-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const site = JSON.parse(await readFile(SITE_FIXTURE, 'utf8'));
+  const blocks = site.items[0].blocks;
+  blocks[blocks.findIndex((b) => b.type === 'diagram' && b.kind === 'state')] = { ...CROWDED, id: 'dg-lifecycle', title: 'Job lifecycle' };
+  const sitePath = join(root, 'site.json');
+  await writeFile(sitePath, JSON.stringify(site));
+  const variant = await buildSiteBundle({ sitePath });
+  const html = variant.output.get(ITEM_HTML).toString('utf8');
+  const dir = join(root, 'bundle');
+  for (const [rel, bytes] of variant.output) {
+    await mkdir(dirname(join(dir, rel)), { recursive: true });
+    await writeFile(join(dir, rel), bytes);
+  }
+  assert.equal((await verifySiteBundle(dir)).ok, true);
+  // Mirror the first lane arrowhead about its tip, so it points out of the box.
+  const m = html.match(/(<path class="svg-edge" d="M [^"]+" fill="none" \/>\s*<polygon class="svg-arrow" points=")([^"]+)"/);
+  assert.ok(m, 'expected a lane edge with an arrowhead');
+  const [tip, ...rest] = m[2].split(' ').map((p) => p.split(',').map(Number));
+  const flipped = [tip, ...rest.map(([x, y]) => [Number((2 * tip[0] - x).toFixed(1)), y])].map((p) => p.join(',')).join(' ');
+  await edit(dir, ITEM_HTML, `${m[1]}${m[2]}"`, `${m[1]}${flipped}"`);
+  await resealBundle(dir);
+  assert.equal((await verifySiteBundle(dir)).ok, false, 'a lane arrowhead pointing out of its box was accepted');
 });

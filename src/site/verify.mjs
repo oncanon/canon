@@ -3337,6 +3337,7 @@ function verifyStateDiagramSvg(svgEl, statesMeta, edgesMeta) {
   const laneMargin = 28;
   const laneGap = 26;
   const minWidth = 560;
+  const portGap = 12;
 
   const initial = statesMeta.find((st) => st.initial);
   const column = [initial, ...statesMeta.filter((st) => st !== initial)];
@@ -3368,14 +3369,12 @@ function verifyStateDiagramSvg(svgEl, statesMeta, edgesMeta) {
   const rightW = sideExtent(laneSpans.right.length);
   const contentW = leftW + nodeW + rightW + 2 * padX;
   const width = contentW > minWidth ? contentW : minWidth;
-  const height = 2 * padY + n * nodeH + (n - 1) * gapY;
   const left = (width - contentW) / 2 + padX + leftW;
   const right = left + nodeW;
   const mid = left + nodeW / 2;
-  const top = (row) => padY + row * (nodeH + gapY);
-  if (!isSvgRootEl(svgEl, 'svg:svg-graphic,svg-graphic--state', `0 0 ${r1(width)} ${r1(height)}`)) return false;
 
-  // Port heights: per box side, lane endpoints in ledger order (out before in).
+  // Port heights: per box side, lane endpoints in ledger order (out before in). A box is
+  // nodeH tall, or taller when a side's ports need portGap each.
   const sidePorts = new Map();
   const portKey = (row, side) => `${side}@${row}`;
   for (const rt of routes) {
@@ -3385,9 +3384,21 @@ function verifyStateDiagramSvg(svgEl, statesMeta, edgesMeta) {
       sidePorts.set(k, [...(sidePorts.get(k) ?? []), `${rt.index}${tag}`]);
     }
   }
+  const rowH = column.map((_, row) => {
+    const busiest = Math.max(...['left', 'right'].map((side) => (sidePorts.get(portKey(row, side)) ?? []).length));
+    return (busiest + 1) * portGap > nodeH ? (busiest + 1) * portGap : nodeH;
+  });
+  const rowTop = [];
+  for (let row = 0, acc = padY; row < n; row += 1) {
+    rowTop.push(acc);
+    acc += rowH[row] + gapY;
+  }
+  const top = (row) => rowTop[row];
+  const height = 2 * padY + rowH.reduce((sum, h) => sum + h, 0) + (n - 1) * gapY;
+  if (!isSvgRootEl(svgEl, 'svg:svg-graphic,svg-graphic--state', `0 0 ${r1(width)} ${r1(height)}`)) return false;
   const portAt = (row, side, tag) => {
     const list = sidePorts.get(portKey(row, side));
-    return top(row) + ((list.indexOf(tag) + 1) * nodeH) / (list.length + 1);
+    return top(row) + ((list.indexOf(tag) + 1) * rowH[row]) / (list.length + 1);
   };
 
   let idx = 0;
@@ -3396,7 +3407,7 @@ function verifyStateDiagramSvg(svgEl, statesMeta, edgesMeta) {
     const g = svgEl.children[idx++];
     if (!isSvgGroupEl(g, 'g:svg-edge-group', 2)) return false;
     if (!rt.side) {
-      const ya = top(rt.from) + nodeH;
+      const ya = top(rt.from) + rowH[rt.from];
       const yb = top(rt.to);
       if (!isLeafSvgEl(g.children[0], 'line:svg-edge', { x1: r1(mid), y1: r1(ya), x2: r1(mid), y2: r1(yb - 3) })
         || !isLeafSvgEl(g.children[1], 'polygon:svg-arrow', { points: arrowHeadPointsLocal(mid, yb, Math.PI / 2) })) {
@@ -3422,12 +3433,13 @@ function verifyStateDiagramSvg(svgEl, statesMeta, edgesMeta) {
   for (const [row, st] of column.entries()) {
     const x = left;
     const y = top(row);
+    const boxH = rowH[row];
     const lines = wrapSvgPxLocal(st.label, nodeW - 24, 2, 12, false);
-    const textStartY = lines.length === 1 ? y + nodeH / 2 + 5 : y + nodeH / 2 - 2;
+    const textStartY = lines.length === 1 ? y + boxH / 2 + 5 : y + boxH / 2 - 2;
     const badgeCount = st.final ? 2 : 0;
     const nodeG = svgEl.children[idx++];
     if (!isSvgGroupEl(nodeG, 'g:svg-node', 2 + badgeCount + lines.length)
-      || !isLeafSvgEl(nodeG.children[0], 'rect:svg-node__box', { x: r1(x), y: r1(y), width: nodeW, height: nodeH, rx: st.final ? 28 : 7 })
+      || !isLeafSvgEl(nodeG.children[0], 'rect:svg-node__box', { x: r1(x), y: r1(y), width: nodeW, height: boxH, rx: st.final ? 28 : 7 })
       || !isLeafSvgEl(nodeG.children[1], 'rect:svg-node__accent', { x: r1(x), y: r1(y), width: nodeW, height: 4, rx: 2 })) {
       return false;
     }

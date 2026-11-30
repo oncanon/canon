@@ -126,10 +126,18 @@ export function checkString(ctx, path, value, { min = 1, max = LIMITS.stringChar
 }
 
 // State and transition labels name things in the ledger, the SVG and the Markdown. Bold
-// Markdown cannot carry edge whitespace, and "A" and "A " would read as the same state.
-const EDGE_WHITESPACE_RE = /^[\s\p{Z}]|[\s\p{Z}]$/u;
+// Markdown cannot carry edge whitespace, and a reader cannot see an invisible character,
+// so a label must not start or end with one, and labels are compared in their visible form.
+const INVISIBLE_CHAR = '[\\s\\p{Z}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u115F\\u1160\\u180E\\u2800\\u3164\\uFFA0]';
+const EDGE_INVISIBLE_RE = new RegExp(`^${INVISIBLE_CHAR}|${INVISIBLE_CHAR}$`, 'u');
 function checkNoEdgeWhitespace(ctx, path, value) {
-  if (EDGE_WHITESPACE_RE.test(value)) ctx.error(path, 'pattern', 'must not start or end with whitespace');
+  if (EDGE_INVISIBLE_RE.test(value)) ctx.error(path, 'pattern', 'must not start or end with whitespace or an invisible character');
+}
+// The form a reader sees: invisible characters removed, whitespace runs read as one space.
+function visibleLabelKey(value) {
+  return value
+    .replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}\u115F\u1160\u180E\u2800\u3164\uFFA0]/gu, '')
+    .replace(/[\s\p{Z}]+/gu, ' ');
 }
 
 export function checkEnum(ctx, path, value, allowed) {
@@ -624,8 +632,9 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
             }
             if (checkString(ctx, `${sp}/label`, state.label, { max: 80 })) {
               checkNoEdgeWhitespace(ctx, `${sp}/label`, state.label);
-              if (stateLabels.has(state.label)) ctx.error(`${sp}/label`, 'duplicate-label', `state label "${state.label}" repeated`);
-              stateLabels.add(state.label);
+              const key = visibleLabelKey(state.label);
+              if (stateLabels.has(key)) ctx.error(`${sp}/label`, 'duplicate-label', `state label "${state.label}" repeats another state's label`);
+              stateLabels.add(key);
             }
             // Additive (render-policy-2.md R4 convention): optional, `true` only; leave it out instead of false.
             // A state MAY be both initial and final at once; an unreachable state is not an error.
@@ -653,7 +662,7 @@ export function checkBlock(ctx, path, block, { detail = false } = {}) {
             }
             if (checkString(ctx, `${tp}/label`, t.label, { max: 120 })) checkNoEdgeWhitespace(ctx, `${tp}/label`, t.label);
             if (fromOk && typeof t.to === 'string' && typeof t.label === 'string') {
-              const key = `${t.from}\u0000${t.to}\u0000${t.label}`;
+              const key = `${t.from}\u0000${t.to}\u0000${visibleLabelKey(t.label)}`;
               if (seenTransitions.has(key)) ctx.error(tp, 'duplicate-transition', `transition "${t.from}" -> "${t.to}" (${t.label}) repeated`);
               seenTransitions.add(key);
             }

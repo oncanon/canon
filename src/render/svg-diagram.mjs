@@ -301,11 +301,11 @@ ${edgePillsSvg.join('\n')}
 //   list (the ledger below the drawing) instead of its full label.
 // Nothing is drawn across a box, and pills are painted last, so no label is hidden.
 export const STATE_LAYOUT = Object.freeze({
-  nodeW: 176, nodeH: 60, gapY: 56, padY: 40, padX: 32, laneMargin: 28, laneGap: 26, minWidth: 560,
+  nodeW: 176, nodeH: 60, gapY: 56, padY: 40, padX: 32, laneMargin: 28, laneGap: 26, minWidth: 560, portGap: 12,
 });
 
 export function layoutStateDiagram(block) {
-  const { nodeW, nodeH, gapY, padY, padX, laneMargin, laneGap, minWidth } = STATE_LAYOUT;
+  const { nodeW, nodeH: baseH, gapY, padY, padX, laneMargin, laneGap, minWidth, portGap } = STATE_LAYOUT;
   const initialIndex = block.states.findIndex((s) => s.initial);
   const order = [block.states[initialIndex], ...block.states.filter((_, i) => i !== initialIndex)];
   const rowById = new Map(order.map((s, i) => [s.id, i]));
@@ -337,11 +337,10 @@ export function layoutStateDiagram(block) {
   const width = Math.max(minWidth, contentW);
   const boxX = (width - contentW) / 2 + padX + leftExtent;
   const n = order.length;
-  const height = padY * 2 + n * nodeH + (n - 1) * gapY;
-  const boxes = order.map((s, i) => ({ state: s, x: boxX, y: padY + i * (nodeH + gapY) }));
 
   // Ports: each lane edge meets a box side at its own height, spread evenly in input order
-  // (a self-loop takes two ports on its box: out, then in).
+  // (a self-loop takes two ports on its box: out, then in). A box grows taller when one of
+  // its sides has more ports than fit portGap apart, so arrowheads never merge.
   const ports = new Map();
   const claim = (row, side, key) => {
     const k = `${row}:${side}`;
@@ -353,15 +352,24 @@ export function layoutStateDiagram(block) {
     claim(e.from, e.route, `${e.index}:out`);
     claim(e.to, e.route, `${e.index}:in`);
   }
+  const boxes = [];
+  let y = padY;
+  for (const [row, s] of order.entries()) {
+    const most = Math.max(ports.get(`${row}:left`)?.length ?? 0, ports.get(`${row}:right`)?.length ?? 0);
+    const h = Math.max(baseH, (most + 1) * portGap);
+    boxes.push({ state: s, x: boxX, y, h });
+    y += h + gapY;
+  }
+  const height = y - gapY + padY;
   const portY = (row, side, key) => {
     const list = ports.get(`${row}:${side}`);
-    return boxes[row].y + (nodeH * (list.indexOf(key) + 1)) / (list.length + 1);
+    return boxes[row].y + (boxes[row].h * (list.indexOf(key) + 1)) / (list.length + 1);
   };
   for (const e of edges) {
     const cx = boxX + nodeW / 2;
     if (e.route === 'straight') {
       e.x = cx;
-      e.y1 = boxes[e.from].y + nodeH;
+      e.y1 = boxes[e.from].y + boxes[e.from].h;
       e.y2 = boxes[e.to].y;
       e.pillX = cx;
       e.pillY = e.y1 + gapY / 2 + 4;
@@ -375,13 +383,13 @@ export function layoutStateDiagram(block) {
     e.pillX = e.laneX;
     e.pillY = (e.y1 + e.y2) / 2 + 4;
   }
-  return { width, height, boxX, nodeW, nodeH, boxes, edges };
+  return { width, height, boxX, nodeW, boxes, edges };
 }
 
 const px = (v) => Number(v.toFixed(1));
 
 export function renderStateDiagram(block) {
-  const { width, height, nodeW, nodeH, boxes, edges } = layoutStateDiagram(block);
+  const { width, height, nodeW, boxes, edges } = layoutStateDiagram(block);
   const states = block.states;
   const labelById = new Map(states.map((s) => [s.id, s.label]));
 
@@ -399,7 +407,7 @@ export function renderStateDiagram(block) {
 </g>`;
   });
 
-  const nodesSvg = boxes.map(({ state: s, x, y }) => {
+  const nodesSvg = boxes.map(({ state: s, x, y, h: nodeH }) => {
     const lines = wrapSvgPx(s.label, nodeW - 24, 2, 12);
     const textStartY = lines.length === 1 ? y + nodeH / 2 + 5 : y + nodeH / 2 - 2;
     const finalBadge = s.final

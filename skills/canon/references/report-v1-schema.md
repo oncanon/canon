@@ -370,9 +370,9 @@ At least **one** evidence item is required in every report:
      - A `final` state cannot start a transition. A transition with the same `from`, `to` and `label` as an earlier one is rejected. A state can be both `initial` and `final`.
      - Each state's `label` must be unique in the diagram, because the HTML, the SVG and the Markdown name states by label.
      - `caption` is required, and the diagram needs at least one transition.
-     - Limits: 1 to 24 states, 1 to 48 transitions, 80 characters per state label, 120 per transition label.
-     - A state or transition `label` cannot start or end with whitespace.
-     - The drawing stacks the states in one column, with the initial state at the top. A transition to the next state down is a short arrow with its full label. Every other transition runs in a lane beside the column and carries its number in the transition list.
+     - Limits: 1 to 24 states, 1 to 48 transitions, 80 characters per state label, 120 per transition label. Characters are counted as UTF-16 code units, as for every string limit in this schema, so an emoji can count as two.
+     - A state or transition `label` cannot start or end with whitespace or an invisible character (for example U+200B). Two state labels that look the same (for example `a b` and `a  b`) are duplicates, and so are two transitions between the same states with labels that look the same.
+     - The drawing stacks the states in one column, with the initial state at the top. The first transition from a state to the state directly below it is a short arrow with its label; a long label is cut with an ellipsis, and the transition list keeps it whole. Every other transition (a self-loop, a skip, a back edge, or a second transition to the state below) runs in a lane beside the column and carries its number in the transition list. Back edges run on the left; the others run on the right. A box grows taller when many lanes meet one side of it.
 - **`tree`** (ASCII structural view, rendered inside a fenced code block in both HTML and Markdown so the two artifacts are byte-identical):
   ```json
   {
