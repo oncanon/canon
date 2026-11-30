@@ -8,9 +8,11 @@
 # Environment:
 #   GH_TOKEN   token that can read pull requests (required)
 #   REPO       owner/name (required)
-#   BASE_SHA   the main commit the release PR must merge onto (default: main's current head).
-#              Not the event commit: release.yml pushes the appcast commit to main with
-#              GITHUB_TOKEN, which moves main without starting a run.
+#   BASE_SHA   the main commit the release PR must merge onto. When not set, main's current head,
+#              read again on each attempt: a push to main during the wait moves the base to it
+#              (seen when #19 and #20 merged during the wait for #18's run). Not the event commit:
+#              release.yml pushes the appcast commit to main with GITHUB_TOKEN, which moves main
+#              without starting a run.
 #   LABEL      release PR label (default: "autorelease: pending")
 #   PR_NUMBER  use this PR instead of searching by label (for local checks)
 #   ATTEMPTS   polls before giving up (default: 24); INTERVAL seconds between polls (default: 5)
@@ -20,7 +22,8 @@
 set -euo pipefail
 
 : "${REPO:?REPO is required}"
-BASE_SHA="${BASE_SHA:-$(gh api "repos/$REPO/commits/main" --jq .sha)}"
+FOLLOW_MAIN=false
+[[ -z "${BASE_SHA:-}" ]] && FOLLOW_MAIN=true
 LABEL="${LABEL:-autorelease: pending}"
 ATTEMPTS="${ATTEMPTS:-24}"
 INTERVAL="${INTERVAL:-5}"
@@ -44,6 +47,13 @@ fi
 number="$numbers"
 
 for ((i = 1; i <= ATTEMPTS; i++)); do
+  if [[ "$FOLLOW_MAIN" == "true" ]]; then
+    main="$(gh api "repos/$REPO/commits/main" --jq .sha)"
+    if [[ -n "${BASE_SHA:-}" && "$main" != "$BASE_SHA" ]]; then
+      echo "Attempt $i: main moved from $BASE_SHA to $main; waiting for the merge commit onto $main."
+    fi
+    BASE_SHA="$main"
+  fi
   pr="$(gh api "repos/$REPO/pulls/$number")"
   state="$(jq -r .state <<<"$pr")"
   mergeable="$(jq -r .mergeable <<<"$pr")"
