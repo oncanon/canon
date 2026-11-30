@@ -9,7 +9,7 @@ import { lstat, mkdir, open, readFile, realpath, rename, writeFile } from 'node:
 import { dirname, join, resolve } from 'node:path';
 import { canonicalBytes } from '../canonical-json.mjs';
 import { contentIdFromIdentityBytes, sha256Hex } from '../hash.mjs';
-import { AGENT_ENTRY, CHECKSUMS_SCHEMA, EVIDENCE_MEDIA, LIMITS, PACKET_MEDIA, PACKET_SCHEMA, DEFAULT_RENDER_POLICY, RENDER_POLICIES, RENDER_POLICY_2, SECURITY_POLICIES, TOOL } from '../policy.mjs';
+import { AGENT_ENTRY, CHECKSUMS_SCHEMA, EVIDENCE_MEDIA, LIMITS, PACKET_MEDIA, PACKET_SCHEMA, DEFAULT_RENDER_POLICY, RENDER_POLICIES, RENDER_POLICY_1, RENDER_POLICY_2, SECURITY_POLICIES, TOOL } from '../policy.mjs';
 import { lintReport } from '../report/lint.mjs';
 import { parseReportText, validateReport } from '../report/validate.mjs';
 import { renderIndexHtml } from '../render/html.mjs';
@@ -184,15 +184,18 @@ function mediaTypeFor(path) {
 
 // Pure: validated report + loaded bytes -> packet file map and manifest.
 // `tool` is this build's TOOL; reproduction passes a packet's recorded manifest.build
-// values (render-policy/2 only) so it can rebuild that packet byte for byte.
+// values so it can rebuild that packet byte for byte (render-policy/2 verify, and
+// `canon verify --source` for render-policy/1).
 export function assemblePacket(report, { evidenceBytes, stylesheetBytes, fontAssets = [], renderPolicy = DEFAULT_RENDER_POLICY, lockups = { ui: null, display: null }, reissueOf = null, tool = TOOL }) {
-  if (tool !== TOOL && renderPolicy !== RENDER_POLICY_2) throw new BuildError('internal', 'a recorded tool applies only to render-policy/2 reproduction');
   // R11 build metadata: a policy/2 packet is sealed only by canon, under a known security
-  // policy, at a strict semver version (the verifier refuses anything else).
-  if (renderPolicy === RENDER_POLICY_2) {
+  // policy, at a strict semver version (the verifier refuses anything else). A recorded
+  // render-policy/1 tool is held to the same rules.
+  if (renderPolicy === RENDER_POLICY_2 || tool !== TOOL) {
     if (tool?.name !== TOOL.name) throw new BuildError('build-metadata', `tool must be ${JSON.stringify(TOOL.name)}, got ${JSON.stringify(tool?.name)}`);
     if (!SECURITY_POLICIES.includes(tool?.securityPolicy)) throw new BuildError('build-metadata', `securityPolicy must be one of ${SECURITY_POLICIES.join(', ')}, got ${JSON.stringify(tool?.securityPolicy)}`);
     if (typeof tool?.version !== 'string' || !BUILD_VERSION_RE_2.test(tool.version)) throw new BuildError('build-metadata', `version must be strict semver major.minor.patch with no leading zeros, got ${JSON.stringify(tool?.version)}`);
+  }
+  if (renderPolicy === RENDER_POLICY_2) {
     // R11: verify rebuilds a policy/2 packet from reproductionRenderInputs(), so a packet
     // sealed from any other renderer input (a stylesheet override, another marks directory,
     // different fonts) would fail its own verify. Refuse every input whose value differs
@@ -227,17 +230,8 @@ export function assemblePacket(report, { evidenceBytes, stylesheetBytes, fontAss
     files.set(path, { path, bytes, role });
   };
 
-  const fontFaces = [];
-  for (const font of fontAssets) {
-    const sha = sha256Hex(font.bytes);
-    const href = `assets/${sha}.woff2`;
-    addFile(href, font.bytes, 'asset');
-    fontFaces.push(`@font-face{font-family:${JSON.stringify(font.family)};src:url(${JSON.stringify(`./${sha}.woff2`)}) format("woff2");font-style:${font.style};font-weight:${font.weight};font-display:swap}`);
-  }
-  const packetStylesheet = Buffer.concat([
-    Buffer.from(fontFaces.length ? `${fontFaces.join('\n')}\n` : '', 'utf8'),
-    stylesheetBytes,
-  ]);
+  for (const font of fontAssets) addFile(`assets/${sha256Hex(font.bytes)}.woff2`, font.bytes, 'asset');
+  const packetStylesheet = Buffer.concat([fontFacePrefix(fontAssets), stylesheetBytes]);
   const cssSha = sha256Hex(packetStylesheet);
   const stylesheetHref = `assets/${cssSha}.css`;
   addFile(stylesheetHref, packetStylesheet, 'asset');
@@ -272,7 +266,7 @@ export function assemblePacket(report, { evidenceBytes, stylesheetBytes, fontAss
 
   const html = renderPolicy === RENDER_POLICY_2
     ? renderIndexHtmlV2(report, { evidenceIndex, stylesheetHref, sourceSha256, lockups, tool })
-    : renderIndexHtml(report, { evidenceIndex, stylesheetHref, sourceSha256 });
+    : renderIndexHtml(report, { evidenceIndex, stylesheetHref, sourceSha256, tool });
   const htmlBytes = Buffer.from(html, 'utf8');
   if (htmlBytes.length > LIMITS.renderedHtmlBytes) throw new BuildError('limit', `rendered HTML is ${htmlBytes.length} bytes; limit ${LIMITS.renderedHtmlBytes}`);
   addFile('index.html', htmlBytes, 'entry');
@@ -452,6 +446,23 @@ function readLockups(marksDir) {
 
 export async function loadRenderInputs(renderPolicy, { marksDir = DEFAULT_MARKS_DIR } = {}) {
   return readRenderInputs(renderPolicy, { marksDir });
+}
+
+// The @font-face lines a packet stylesheet starts with: one per font asset, in build order,
+// each naming the asset by its SHA-256. assemblePacket writes them; `canon verify --source`
+// reads a render-policy/1 stylesheet back past them.
+export function fontFacePrefix(fontAssets) {
+  const lines = fontAssets.map((font) => `@font-face{font-family:${JSON.stringify(font.family)};src:url(${JSON.stringify(`./${sha256Hex(font.bytes)}.woff2`)}) format("woff2");font-style:${font.style};font-weight:${font.weight};font-display:swap}\n`);
+  return Buffer.from(lines.join(''), 'utf8');
+}
+
+// The renderer inputs `canon verify --source` rebuilds a render-policy/1 packet from: the
+// shipped policy/1 stylesheet and fonts, the same bytes in every release. A policy/1 build
+// cannot override the fonts, and only the programmatic API can override the stylesheet; a
+// packet sealed from other inputs is refused, not rebuilt from what it carries.
+export function policy1ReproductionInputs() {
+  const { stylesheetBytes, fontAssets } = readRenderInputs(RENDER_POLICY_1);
+  return { stylesheetBytes, fontAssets };
 }
 
 // Exactly the renderer inputs reproduction rebuilds a render-policy/2 packet from: the

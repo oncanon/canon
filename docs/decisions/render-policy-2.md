@@ -313,6 +313,24 @@ Components follow BRIEF §2 and §3:
     verifier rules cannot be tightened. Every policy/1 packet admitted before the switch, or later
     with the override, therefore keeps that weakness, and an alias may still point at it. The gate
     stops new policy/1 packets from entering a store silently; it does not make old ones trustworthy.
+    Since 2026-11-30, `canon verify <packet> --source <report.json>` closes this for one packet whose
+    source is at hand: the packet must be what `canon build <report.json>` produces. The source's
+    canonical SHA-256 must equal `manifest.report.sourceSha256`. A report/v1 file evidence item
+    records no digest, so each evidence file is read beside the source, as the build reads it, and
+    must equal the packet's evidence file (for a policy/2 packet too). The packet is then rebuilt
+    from that source and evidence, with the stylesheet and fonts canon ships for policy/1
+    (`variant-a.css` and the Libron faces, the same bytes in every release) and the recorded
+    `manifest.build` tool, and every file and the manifest identity must be byte-identical. A packet
+    whose stylesheet asset is not the shipped one is refused: the policy/1 CSS rules allow `content`
+    text and `local()` fonts, so a stylesheet override can add words and a font can show other glyphs
+    than the page's characters. Only the programmatic API can override the stylesheet; the CLI
+    cannot. The check is opt-in, adds no rule to `src/packet/verify.mjs` and changes no content ID,
+    so the freeze holds. Limits that stay:
+    - A policy/1 packet whose source is lost, or that was sealed with a stylesheet override, keeps
+      the weakness.
+    - `manifest.build.version` is replayed, not proven. The check shows that the page is the render
+      of the source by the recorded version's renderer as this canon has it; it does not show which
+      canon sealed the packet.
   - The gate is a guardrail for the operator, not a boundary against the operator. Anyone who can run
     the CLI can pass the override, and the receipt records that they did.
   - Provider stores (the Cloudflare worker, AWS) do not verify, so the protocol's check is their only

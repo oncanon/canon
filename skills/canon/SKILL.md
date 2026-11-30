@@ -73,7 +73,7 @@ When working without a profile or targeting an explicit `--root <store>`:
 
 ```sh
 canon build <report.json> --out <packet-dir> [--receipt <build-receipt.json>] [--render-policy 1|2] [--reissue-of <old-packet-dir>]
-canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir>]
+canon verify <packet-dir> [--json] [--reissue-of <old-packet-dir> | --source <report.json>]
 canon build-site <site-input.json> --out <bundle-dir> [--receipt <build-receipt.json>]
 canon verify-site <bundle-dir> [--json]
 canon publish <dir> [--root <store>] [--build-receipt <file>]
@@ -87,6 +87,15 @@ also on `canon brief`) re-typesets an existing edition from the same source: the
 packet, refuses unless its source digest matches, and records `manifest.report.reissueOf`. `canon verify
 <new> --reissue-of <old>` then checks both packets, the relation, equal source digests, byte-identical
 `report.md` and the same evidence; it exits non-zero on any mismatch.
+
+A policy/1 packet does not carry its source, so `canon verify` alone cannot tell whether its page and
+`report.md` say the source's words. `canon verify <packet> --source <report.json>` checks that the
+packet is what `canon build <report.json>` produces: it reads the evidence files beside the source, as
+the build does, and rebuilds the packet with the stylesheet and fonts canon ships. It exits non-zero
+when the source is not the packet's source, an evidence file differs or is missing beside the source,
+the packet carries another stylesheet or other fonts (a stylesheet can add words), or any file
+differs. A policy/2 packet always rebuilds from the source it carries; with `--source` its source and
+evidence must also be the given ones, so `--source` can run on every packet in a store.
 
 ## 5. Output Contract
 

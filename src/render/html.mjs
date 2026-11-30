@@ -456,7 +456,10 @@ function renderLegend() {
   return `<details class="legend"><summary>Epistemic &amp; severity legend</summary><dl>${items}</dl><p>Severity (critical, high, medium, low, info) ranks impact; the confidence label says how strongly the claim is established.</p></details>`;
 }
 
-export function renderIndexHtml(report, { evidenceIndex, stylesheetHref, sourceSha256 }) {
+// `tool` is this build's TOOL; reproduction (`canon verify --source`) passes a packet's recorded
+// manifest.build values so it can rebuild that packet byte for byte. The printed render policy
+// is TOOL.renderPolicy, which never moves.
+export function renderIndexHtml(report, { evidenceIndex, stylesheetHref, sourceSha256, tool = TOOL }) {
   const ctx = new RenderContext(report, evidenceIndex);
   const meta = report.metadata;
   // Sections and appendices render first so citations are collected before the
@@ -478,7 +481,7 @@ export function renderIndexHtml(report, { evidenceIndex, stylesheetHref, sourceS
 <meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="${escapeAttr(CSP_META)}">
 <meta name="referrer" content="no-referrer">
-<meta name="generator" content="${escapeAttr(`${TOOL.name} ${TOOL.version}; ${TOOL.renderPolicy}; ${TOOL.securityPolicy}`)}">
+<meta name="generator" content="${escapeAttr(`${tool.name} ${tool.version}; ${TOOL.renderPolicy}; ${tool.securityPolicy}`)}">
 <title>${escapeHtml(report.title)}</title>
 <link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">
 <link rel="alternate" type="text/markdown" href="report.md" title="Agent-readable report">
@@ -518,7 +521,7 @@ ${provenance}
 </main>
 </div>
 <footer class="site-footer">
-<p>Sealed by Canon (${escapeHtml(TOOL.name)} ${escapeHtml(TOOL.version)}) · ${escapeHtml(TOOL.renderPolicy)} · ${escapeHtml(TOOL.securityPolicy)}. Zero scripts, zero external runtime requests.</p>
+<p>Sealed by Canon (${escapeHtml(tool.name)} ${escapeHtml(tool.version)}) · ${escapeHtml(TOOL.renderPolicy)} · ${escapeHtml(tool.securityPolicy)}. Zero scripts, zero external runtime requests.</p>
 <p><a href="#content">Back to top</a></p>
 </footer>
 </body>
