@@ -11,6 +11,8 @@ import ExitCodes from "../components/ExitCodes.astro";
 import routeRows from "../data/route-rows.json";
 import { BASE } from "../lib/base";
 import { slug } from "../lib/slug";
+import { RELEASE } from "../lib/site";
+import { CASK } from "../../scripts/check-install-feed.mjs";
 
 const PITCH =
   "Canon compiles structured JSON and bundled evidence into an immutable pair: a calm HTML publication for people and a byte-verified Markdown file for agents — fingerprinted, content-addressed, re-hashed on every read.";
@@ -26,6 +28,17 @@ const PITCH =
           <div class="hero__ctas" data-pagefind-ignore>
             <a class="btn btn--primary" href={`${BASE}guide/quick-start/`}>Write your first Brief</a>
             <a class="btn btn--ghost" href={`${BASE}cli/`}>CLI reference</a>
+          </div>
+          <div class="install" role="group" aria-labelledby="install-label">
+            <div class="install__head">
+              <span class="install__label" id="install-label">Install Canon.app and the CLI</span>
+              <a class="install__version" href={RELEASE.url} data-canon-version={RELEASE.version}>Latest release {RELEASE.tag}</a>
+            </div>
+            <div class="install__cmd">
+              <code class="install__code"><span class="t-muted" aria-hidden="true">$ </span><span data-canon-install>{CASK}</span></code>
+              <button class="install__copy" type="button" data-copy={CASK} aria-live="polite" hidden>Copy</button>
+            </div>
+            <p class="install__more">Homebrew on macOS. <a href={`${BASE}guide/install/`}>CLI only, or from source →</a></p>
           </div>
         </div>
         <div class="term" data-pagefind-ignore>
@@ -113,6 +126,24 @@ const PITCH =
     </section>
   </div>
 </BaseLayout>
+
+<script>
+  // Copy buttons stay hidden without JS or a clipboard; the command is plain
+  // text either way, so it can still be selected by hand.
+  for (const btn of document.querySelectorAll<HTMLButtonElement>("button[data-copy]")) {
+    if (!navigator.clipboard) continue;
+    btn.hidden = false;
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy ?? "");
+        btn.textContent = "Copied";
+      } catch {
+        btn.textContent = "Select and copy";
+      }
+      setTimeout(() => (btn.textContent = "Copy"), 2000);
+    });
+  }
+</script>
 
 <style>
   /* page05 never sets line-height on its root, so everything not given one
@@ -229,6 +260,63 @@ const PITCH =
   .t-proven { color: #a7f3d0; font-weight: 700; }
   .t-id { color: #93c5fd; font-weight: 700; }
   .t-url { color: #93c5fd; }
+
+  /* ---- Install block (invented: page05 has none) ----------------------
+     Sits under the CTAs in the always-dark hero, so it takes the hero's and
+     the terminal's colours: #0b0f17 command field, #475569 border, 6.4px
+     radius, JetBrains Mono, #93c5fd for links like .t-id. */
+  .install { display: flex; flex-direction: column; gap: 8px; max-width: 54ch; }
+  .install__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+  .install__label { font-size: 14px; font-weight: 600; color: #e2e8f0; }
+  .install__version {
+    font-family: var(--font-code);
+    font-size: 12px;
+    font-weight: 700;
+    color: #93c5fd;
+    background: #172554;
+    border: 1px solid #1e3a8a;
+    border-radius: 3.5px;
+    padding: 1px 6px;
+    text-decoration: none;
+  }
+  .install__version:hover { color: #f1f5f9; border-color: #60a5fa; }
+  .install__cmd {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 4px 4px 14px;
+    background: #0b0f17;
+    border: 1px solid #475569;
+    border-radius: 6.4px;
+  }
+  .install__code {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--font-code);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: #f1f5f9;
+    overflow-wrap: anywhere;
+  }
+  .install__copy {
+    flex: 0 0 auto;
+    height: 34px;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: #f1f5f9;
+    background: #1b2434;
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .install__copy:hover { border-color: #f1f5f9; }
+  .install__copy[hidden] { display: none; }
+  .install__more { margin: 0; font-size: 13px; color: #9ca3af; }
+  .install__more a { color: #93c5fd; }
+  .install a:focus-visible, .install__copy:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
 
   /* ---- Sections: page05 section[46] / [107] / [207] ------------------- */
   .sec {
