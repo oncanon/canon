@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/oncanon/canon/compare/v0.2.0...v0.3.0) (2026-12-01)
+
+
+### Features
+
+* **web:** show the install command and latest release on the home page ([#23](https://github.com/oncanon/canon/issues/23)) ([02d32c7](https://github.com/oncanon/canon/commit/02d32c75fd3657d2015f1ae8aaa02bf41e1b7571))
+
 ## [0.2.0](https://github.com/oncanon/canon/compare/v0.1.3...v0.2.0) (2026-11-30)
 
 
