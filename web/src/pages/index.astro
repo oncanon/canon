@@ -11,6 +11,8 @@ import ExitCodes from "../components/ExitCodes.astro";
 import routeRows from "../data/route-rows.json";
 import { BASE } from "../lib/base";
 import { slug } from "../lib/slug";
+import { RELEASE } from "../lib/site";
+import { CASK } from "../../scripts/check-install-feed.mjs";
 
 const PITCH =
   "Canon compiles structured JSON and bundled evidence into an immutable pair: a calm HTML publication for people and a byte-verified Markdown file for agents — fingerprinted, content-addressed, re-hashed on every read.";
@@ -31,6 +33,19 @@ const PITCH =
         <div class="term" data-pagefind-ignore>
           <div class="term__bar"><span>zsh</span><span>proposed output style</span></div>
           <pre class="term__body"><span class="t-muted">$</span>{" canon brief report.json --alias alias-promotion\n\n"}<span class="t-muted">compiled</span>{"  report/v1 → packet/v1        14 files\n"}<span class="t-proven">verified</span>{"  sha256 · md parity · anchors 1:1\n"}<span class="t-muted">stored  </span>{"  "}<span class="t-id">sha256-f9b0c51d</span>{"634c76fe…   ~/.canon\n"}<span class="t-muted">alias   </span>{"  alias-promotion   g4 → g5\n"}<span class="t-muted">serving </span>{"  "}<span class="t-url">http://127.0.0.1:8791/a/alias-promotion/</span>{"\n\n"}<span class="t-muted">exit</span>{" "}<span class="t-proven">0</span></pre>
+        </div>
+        <div class="install" role="group" aria-labelledby="install-label">
+          <div class="term__bar install__bar">
+            <span id="install-label">Install Canon.app and the CLI</span>
+            <a class="install__version" href={RELEASE.url} data-canon-version={RELEASE.version}>Latest release {RELEASE.tag}</a>
+          </div>
+          <div class="install__body">
+            <div class="install__cmd">
+              <code class="install__code"><span class="t-muted" aria-hidden="true">$ </span><span data-canon-install>{CASK}</span></code>
+              <button class="install__copy" type="button" data-copy={CASK} aria-live="polite" hidden>Copy</button>
+            </div>
+            <p class="install__more"><span aria-hidden="true"># </span>Homebrew on macOS. <a href={`${BASE}guide/install/`}>CLI only, or from source →</a></p>
+          </div>
         </div>
       </section>
     </div>
@@ -114,6 +129,24 @@ const PITCH =
   </div>
 </BaseLayout>
 
+<script>
+  // Copy buttons stay hidden without JS or a clipboard; the command is plain
+  // text either way, so it can still be selected by hand.
+  for (const btn of document.querySelectorAll<HTMLButtonElement>("button[data-copy]")) {
+    if (!navigator.clipboard) continue;
+    btn.hidden = false;
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy ?? "");
+        btn.textContent = "Copied";
+      } catch {
+        btn.textContent = "Select and copy";
+      }
+      setTimeout(() => (btn.textContent = "Copy"), 2000);
+    });
+  }
+</script>
+
 <style>
   /* page05 never sets line-height on its root, so everything not given one
      explicitly is `normal`. The docs pages keep body's 1.55 for prose. */
@@ -127,23 +160,44 @@ const PITCH =
     border-bottom: 1px solid #293548;
   }
   .hero__row {
-    /* page05: padding 72px 20px 64px; flex-wrap; gap 44px.
-       One deliberate departure, from the maintainer's review of pass 2: align-items
-       center, not page05's flex-end, so the terminal sits centred against the
-       copy column. page05's own hero content gives the 542px band. */
+    /* page05: padding 72px 20px 64px; flex-wrap; gap 44px; copy flex 1 1
+       480px, terminal flex 1 1 500px. A grid now, so the install block can
+       sit under the terminal (the maintainer's review, 2026-12-01) without
+       a second copy of its markup. The columns reproduce the flex widths
+       exactly: copy = 480 + (W - 1024) / 2 = 50% - 32px, terminal the rest.
+       page05 wraps when W < 1024, which is a 1064px viewport (20px sides).
+       One deliberate departure, from the maintainer's review of pass 2: the
+       right column sits centred against the copy column, not page05's
+       flex-end. The 1fr rows above and below it do the centring. */
     padding-block: 72px 64px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 44px;
-    align-items: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "copy" "install" "term";
+    row-gap: 16px;
   }
   .hero__copy {
-    /* flex 1 1 480px; column; gap 20px */
-    flex: 1 1 480px;
+    /* column; gap 20px */
+    grid-area: copy;
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 20px;
+    /* 28 + the 16px row gap = page05's 44px between the stacked copy and
+       the panel under it. */
+    margin-bottom: 28px;
+  }
+  .term { grid-area: term; }
+  .install { grid-area: install; }
+  @media (min-width: 1064px) {
+    .hero__row {
+      grid-template-columns: calc(50% - 32px) minmax(0, 1fr);
+      grid-template-rows: 1fr auto auto 1fr;
+      grid-template-areas: "copy ." "copy term" "copy install" "copy .";
+      column-gap: 44px;
+      row-gap: 0;
+    }
+    .hero__copy { margin-bottom: 0; align-self: center; }
+    .install { margin-top: 16px; }
   }
   .hero__eyebrow {
     /* 14px / 600 / #93c5fd, page sans (inherited) */
@@ -192,10 +246,9 @@ const PITCH =
   .btn--primary { background: #60a5fa; color: #0b0f17; }
   .btn--ghost { border: 1px solid #94a3b8; color: #f1f5f9; }
 
-  .term {
-    /* flex 1 1 500px; 1px #475569; radius 6.4px; shadow 0 16px 40px
+  .term, .install {
+    /* 1px #475569; radius 6.4px; shadow 0 16px 40px
        rgba(11,15,23,.45); JetBrains Mono 0.8125rem / 1.7 */
-    flex: 1 1 500px;
     min-width: 0;
     border: 1px solid #475569;
     border-radius: 6.4px;
@@ -229,6 +282,62 @@ const PITCH =
   .t-proven { color: #a7f3d0; font-weight: 700; }
   .t-id { color: #93c5fd; font-weight: 700; }
   .t-url { color: #93c5fd; }
+
+  /* ---- Install block (invented: page05 has none) ----------------------
+     A second, shorter terminal panel under the first, so the two read as one
+     group: it shares .term's border, radius, shadow and mono type (rule
+     above), reuses .term__bar for its title bar, and its body is
+     .term__body's #0b0f17 surface. Version badge: .t-id's #93c5fd on the
+     palette's #172554 / #1e3a8a. No new colours. */
+  /* Wraps on narrow screens so the badge drops under the label instead of
+     squeezing it onto three lines. */
+  .install__bar { flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .install__bar > span { min-width: 0; }
+  .install__version {
+    flex: 0 0 auto;
+    font-weight: 700;
+    color: #93c5fd;
+    background: #172554;
+    border: 1px solid #1e3a8a;
+    border-radius: 3.5px;
+    padding: 0 6px;
+    /* 18px + 2px border fits the bar's 20.4px line, so both title bars
+       are the same height. */
+    line-height: 18px;
+    text-decoration: none;
+  }
+  .install__version:hover { color: #f1f5f9; border-color: #60a5fa; }
+  .install__body {
+    padding: 10px 10px 12px 16px;
+    background: #0b0f17;
+    color: #f1f5f9;
+  }
+  .install__cmd { display: flex; align-items: center; gap: 12px; }
+  .install__code {
+    flex: 1 1 auto;
+    min-width: 0;
+    font: inherit;
+    color: #f1f5f9;
+    overflow-wrap: anywhere;
+  }
+  .install__copy {
+    flex: 0 0 auto;
+    height: 30px;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #f1f5f9;
+    background: #111827;
+    border: 1px solid #475569;
+    border-radius: 3.5px;
+    cursor: pointer;
+  }
+  .install__copy:hover { border-color: #94a3b8; }
+  .install__copy[hidden] { display: none; }
+  .install__more { margin: 0; color: #9ca3af; }
+  .install__more a { color: #93c5fd; }
+  .install a:focus-visible, .install__copy:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
 
   /* ---- Sections: page05 section[46] / [107] / [207] ------------------- */
   .sec {

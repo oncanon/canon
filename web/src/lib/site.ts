@@ -3,7 +3,23 @@
 // requirement from the Install page (repo package.json "engines": ">=22"),
 // the repository from the footer link, the licence from the maintainer's decision of
 // 2026-11-18 (Apache-2.0, as the root LICENSE states). Nothing here is a
-// rating, price or version: package.json is version 0.1.0, so none is claimed.
+// rating or price. The version is the repository root package.json's, read at
+// build time: release-please bumps it in the release commit and the release
+// run deploys the site from that tag, so the built site always names the
+// latest release. Only the home page's install block shows it; the JSON-LD
+// still claims no softwareVersion (src/lib/jsonld.ts). web/package.json's own
+// version is the site package's, not Canon's.
+import { version as rootVersion } from "../../../package.json";
+
+if (!/^\d+\.\d+\.\d+$/.test(rootVersion)) throw new Error(`root package.json version ${JSON.stringify(rootVersion)} is not MAJOR.MINOR.PATCH`);
+
+/** The released Canon version, from the root package.json at build time. */
+export const RELEASE = {
+  version: rootVersion,
+  tag: `v${rootVersion}`,
+  url: `https://github.com/oncanon/canon/releases/tag/v${rootVersion}`,
+} as const;
+
 export const SITE = {
   name: "Canon",
   origin: "https://oncanon.dev",

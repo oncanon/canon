@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CASK, FORMULA, checkAppcast } from '../../web/scripts/check-install-feed.mjs';
+import { CASK, FORMULA, checkAppcast, checkHome, releaseUrl } from '../../web/scripts/check-install-feed.mjs';
 import { tempDir } from '../helpers.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -19,14 +19,22 @@ const GOOD = readFileSync(join(ROOT, 'test/fixtures/appcast/two-items.xml'), 'ut
 const HEADERS = '/appcast.xml\n  Content-Type: application/rss+xml; charset=utf-8\n  Cache-Control: public, max-age=300\n';
 const INSTALL = `<html><body><main><pre>${CASK}</pre><pre>${FORMULA}</pre><pre>git clone https://github.com/oncanon/canon</pre></main></body></html>`;
 
-/** Runs the checker's command line on a dist folder holding this appcast. */
-async function runChecker(t, xml) {
+const VERSION = '3.4.5';
+const home = (version = VERSION, { cmd = CASK, extra = '' } = {}) =>
+  `<html><body><main><code><span>$ </span><span>${cmd}</span></code>` +
+  `<a class="install__version" href="${releaseUrl(version)}" data-canon-version="${version}">Latest release v${version}</a>${extra}</main></body></html>`;
+
+/** Runs the checker's command line on a dist folder holding this appcast and home page. */
+async function runChecker(t, xml, { homeHtml = home(), pkgVersion = VERSION } = {}) {
   const dist = await tempDir(t, 'check-install-feed');
   mkdirSync(join(dist, 'guide/install'), { recursive: true });
   writeFileSync(join(dist, 'appcast.xml'), xml);
   writeFileSync(join(dist, '_headers'), HEADERS);
   writeFileSync(join(dist, 'guide/install/index.html'), INSTALL);
-  return spawnSync(process.execPath, [CHECKER, '--dist', dist], { encoding: 'utf8' });
+  writeFileSync(join(dist, 'index.html'), homeHtml);
+  const pkg = join(dist, 'package.json');
+  writeFileSync(pkg, JSON.stringify({ version: pkgVersion }));
+  return spawnSync(process.execPath, [CHECKER, '--dist', dist, '--package', pkg], { encoding: 'utf8' });
 }
 
 function replaceOnce(src, from, to) {
@@ -76,6 +84,30 @@ for (const [name, xml, message] of BROKEN) {
     assert.equal(errors.length, 1, `want one error, got ${JSON.stringify(errors)}`);
     assert.match(errors[0], message);
     const r = await runChecker(t, xml);
+    assert.equal(r.status, 1, `exit ${r.status}; stderr: ${r.stderr}`);
+    assert.match(r.stderr, message);
+  });
+}
+
+test('check-install-feed accepts a home page with the cask command and the package version (exit 0)', async (t) => {
+  assert.deepEqual(checkHome(home(), VERSION), []);
+  const r = await runChecker(t, GOOD);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /v3\.4\.5/);
+});
+
+const BAD_HOMES = [
+  ['an older version than package.json', { pkgVersion: '3.4.6' }, /version link says "3\.4\.5", root package\.json is "3\.4\.6"/],
+  ['no cask command', { homeHtml: home(VERSION, { cmd: 'brew install something-else' }) }, /brew install --cask oncanon\/tap\/canon-app" is not on the page/],
+  ['no version link', { homeHtml: `<html><body><main>${CASK}</main></body></html>` }, /0 version links/],
+  ['a second, stale version in the text', { homeHtml: home(VERSION, { extra: '<p>New in v3.4.4</p>' }) }, /shows v3\.4\.4/],
+  ['a link to the wrong release', { homeHtml: home(VERSION).replace(releaseUrl(VERSION), releaseUrl('3.4.4')) }, /version link goes to/],
+  ['a package.json version that is not MAJOR.MINOR.PATCH', { pkgVersion: 'latest' }, /is not MAJOR\.MINOR\.PATCH/],
+];
+
+for (const [name, opts, message] of BAD_HOMES) {
+  test(`check-install-feed rejects a home page with ${name} (exit 1)`, async (t) => {
+    const r = await runChecker(t, GOOD, opts);
     assert.equal(r.status, 1, `exit ${r.status}; stderr: ${r.stderr}`);
     assert.match(r.stderr, message);
   });

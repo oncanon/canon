@@ -7,11 +7,14 @@
 //      Cache-Control max-age=300.
 //   3. The install guide shows the cask command, then the formula command,
 //      and only after both, the source install (git clone).
-// Usage: node scripts/check-install-feed.mjs [--dist dist]
+//   4. The home page shows the cask command and the version of the root
+//      package.json (the released version), linked to its GitHub release,
+//      and names no other version.
+// Usage: node scripts/check-install-feed.mjs [--dist dist] [--package ../package.json]
 // Exits 1 with one line per failure.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle";
 export const CASK = "brew install --cask oncanon/tap/canon-app";
@@ -224,10 +227,33 @@ export function checkInstallOrder(html) {
   return errors;
 }
 
+export const releaseUrl = (version) => `https://github.com/oncanon/canon/releases/tag/v${version}`;
+
+export function checkHome(html, version) {
+  const errors = [];
+  const text = mainText(html);
+  if (text === null) return ["home page: no <main>"];
+  if (!text.includes(CASK)) errors.push(`home page: ${JSON.stringify(CASK)} is not on the page`);
+  const badges = [...html.matchAll(/<a\b[^>]*\bdata-canon-version="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)];
+  if (badges.length !== 1) errors.push(`home page: ${badges.length} version links (data-canon-version), not 1`);
+  for (const [tag, attr, inner] of badges) {
+    const href = /\bhref="([^"]*)"/.exec(tag)?.[1];
+    if (attr !== version) errors.push(`home page: version link says ${JSON.stringify(attr)}, root package.json is ${JSON.stringify(version)}`);
+    if (!inner.replace(/<[^>]+>/g, "").includes(`v${version}`)) errors.push(`home page: version link text does not show v${version}`);
+    if (href !== releaseUrl(version)) errors.push(`home page: version link goes to ${JSON.stringify(href)}, not ${releaseUrl(version)}`);
+  }
+  for (const [shown] of text.matchAll(/\bv\d+\.\d+\.\d+\b/g)) {
+    if (shown !== `v${version}`) errors.push(`home page: shows ${shown}, root package.json is v${version}`);
+  }
+  return errors;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const argv = process.argv.slice(2);
   const distAt = argv.indexOf("--dist");
   const dist = resolve(distAt === -1 ? "dist" : argv[distAt + 1]);
+  const pkgAt = argv.indexOf("--package");
+  const pkgPath = pkgAt === -1 ? fileURLToPath(new URL("../../package.json", import.meta.url)) : resolve(argv[pkgAt + 1]);
   const read = (rel) => {
     const p = join(dist, rel);
     return existsSync(p) ? readFileSync(p, "utf8") : null;
@@ -242,9 +268,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   else errors.push(...checkHeaders(headers));
   if (install === null) errors.push(`${dist}/guide/install/index.html is missing`);
   else errors.push(...checkInstallOrder(install));
+  const home = read("index.html");
+  const version = existsSync(pkgPath) ? JSON.parse(readFileSync(pkgPath, "utf8")).version : null;
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) errors.push(`${pkgPath}: version ${JSON.stringify(version)} is not MAJOR.MINOR.PATCH`);
+  else if (home === null) errors.push(`${dist}/index.html is missing`);
+  else errors.push(...checkHome(home, version));
   if (errors.length) {
     for (const e of errors) console.error(`check-install-feed: ${e}`);
     process.exit(1);
   }
-  console.log("check-install-feed: appcast.xml is well-formed RSS 2.0 with the Sparkle namespace; /appcast.xml headers ok; install guide shows both brew commands before the source install");
+  console.log(`check-install-feed: appcast.xml is well-formed RSS 2.0 with the Sparkle namespace; /appcast.xml headers ok; install guide shows both brew commands before the source install; home page shows the cask command and v${version}, linked to its release`);
 }
