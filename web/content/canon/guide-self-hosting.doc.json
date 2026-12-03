@@ -1,0 +1,657 @@
+{
+  "schema": "doc/v1",
+  "id": "guide-self-hosting",
+  "title": "Self-hosting",
+  "eyebrow": "Guide",
+  "description": "Host Canon editions yourself: a public Worker on your own Cloudflare account, or a review server on your own VPS over Tailscale.",
+  "sections": [
+    {
+      "id": "choose-a-host",
+      "title": "Choose a host",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Canon has two self-hosted publication paths. They differ in who can read what you publish."
+        },
+        {
+          "type": "list",
+          "items": [
+            [
+              {
+                "text": "Cloudflare: "
+              },
+              {
+                "text": "a Worker on your account's workers.dev subdomain, with an R2 bucket and a D1 database. Anyone with the URL can read what you publish there. Only packets classified "
+              },
+              {
+                "code": "public"
+              },
+              {
+                "text": " are accepted."
+              }
+            ],
+            [
+              {
+                "text": "VPS: "
+              },
+              {
+                "text": "the Canon review server on your own Linux host, reachable only over your Tailscale network or a private LAN address. Canon refuses to bind a public address, and the server has no authentication: anyone who can reach the address can read every packet in the store."
+              }
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Every command on this page was run on a clean test setup before the page was published. The site build fails when a command here is missing from that test-run log."
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "Run every command from a clone of the repository: the Cloudflare path uses the Terraform module and the scripts in it. See ",
+            {
+              "ref": {
+                "page": "guide-install",
+                "text": "Install"
+              }
+            },
+            ", From source."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-1-prerequisites",
+      "title": "Cloudflare 1. Prerequisites",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "A Cloudflare account. The free plan is enough for a test.",
+            [
+              {
+                "text": "The account's "
+              },
+              {
+                "code": "workers.dev"
+              },
+              {
+                "text": " subdomain is set (Workers & Pages, Overview), and R2 is enabled once for the account in the dashboard. No API token scope can enable R2."
+              }
+            ],
+            [
+              {
+                "text": "Node.js 22 or later, Git, and OpenTofu 1.6 or later ("
+              },
+              {
+                "code": "tofu"
+              },
+              {
+                "text": ")."
+              }
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Set these variables in your shell before you start. None of them is a secret."
+        },
+        {
+          "type": "list",
+          "items": [
+            [
+              {
+                "code": "CF_ACCOUNT_ID"
+              },
+              {
+                "text": ": your Cloudflare account ID."
+              }
+            ],
+            [
+              {
+                "code": "CF_SUBDOMAIN"
+              },
+              {
+                "text": ": your workers.dev subdomain, without "
+              },
+              {
+                "code": ".workers.dev"
+              },
+              {
+                "text": "."
+              }
+            ],
+            [
+              {
+                "code": "WORKER_NAME"
+              },
+              {
+                "text": ": the Worker name, for example "
+              },
+              {
+                "code": "canon-public"
+              },
+              {
+                "text": "."
+              }
+            ],
+            [
+              {
+                "code": "RUN_ID"
+              },
+              {
+                "text": ": a deployment suffix in the form "
+              },
+              {
+                "code": "yyyymmdd-xx"
+              },
+              {
+                "text": ", for example "
+              },
+              {
+                "code": "20261203-a1"
+              },
+              {
+                "text": "."
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-2-api-token",
+      "title": "Cloudflare 2. Create the deploy token",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "In the dashboard, open Manage Account, Account API Tokens, Create Token, Custom token. Give it these four permissions on your account only, and nothing else. Set its end date to tomorrow: you need it only for the deploy and the teardown."
+        },
+        {
+          "type": "table",
+          "id": "deploy-token-scopes",
+          "caption": "Deploy token permissions. The site check compares this list with infra/cloudflare/deploy-token-scopes-public.json.",
+          "columns": [
+            {
+              "key": "permission",
+              "label": "Permission"
+            },
+            {
+              "key": "needed",
+              "label": "Needed for"
+            }
+          ],
+          "rows": [
+            {
+              "permission": "Workers Scripts Edit",
+              "needed": "the Worker and its workers.dev route"
+            },
+            {
+              "permission": "Workers R2 Storage Edit",
+              "needed": "the R2 bucket"
+            },
+            {
+              "permission": "D1 Edit",
+              "needed": "the D1 database and its schema"
+            },
+            {
+              "permission": "Account Settings Read",
+              "needed": "account lookup by the Cloudflare provider"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "Put the token in the ",
+            {
+              "code": "CLOUDFLARE_API_TOKEN"
+            },
+            " environment variable for the steps that follow. Do not write it to a file in the repository. Publishing does not use this token: it signs with the key from step 3."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-3-signing-key-and-variables",
+      "title": "Cloudflare 3. Make the signing key and the Terraform variables",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "PUBLISHER_PUBLIC_KEY=$(node scripts/public-target-keygen.mjs --out \"$HOME/.config/canon/keys/$WORKER_NAME.key\" 2>&1 >/dev/null | sed -n 's/^publisher_public_key = \"\\(.*\\)\"$/\\1/p')\ncat > infra/cloudflare/terraform-public/test.tfvars <<EOF\naccount_id           = \"$CF_ACCOUNT_ID\"\nrun_id               = \"$RUN_ID\"\nworker_name          = \"$WORKER_NAME\"\npublisher_public_key = \"$PUBLISHER_PUBLIC_KEY\"\nEOF\ngrep -c = infra/cloudflare/terraform-public/test.tfvars",
+          "caption": "On your machine, in your canon folder"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "4",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "The key file gets mode 0600 and must be outside the repository. It is the only credential that can publish to your Worker. The Worker holds only the public half. ",
+            {
+              "code": "test.tfvars"
+            },
+            " holds identifiers and the public key, and git ignores it."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-4-apply",
+      "title": "Cloudflare 4. Check the account and apply",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "node scripts/cf-preflight.mjs --account \"$CF_ACCOUNT_ID\" --live\ntofu -chdir=infra/cloudflare/terraform-public init -input=false\ngit diff --exit-code infra/cloudflare/terraform-public/.terraform.lock.hcl\ntofu -chdir=infra/cloudflare/terraform-public plan -input=false -var-file=test.tfvars -out=selfhost.tfplan\ntofu -chdir=infra/cloudflare/terraform-public apply -input=false selfhost.tfplan",
+          "caption": "On your machine, in your canon folder"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "OK r2-enabled\nApply complete! Resources: 4 added, 0 changed, 0 destroyed.",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "The plan creates four resources: the R2 bucket ",
+            {
+              "code": "rp-public-test-$RUN_ID"
+            },
+            ", the D1 database ",
+            {
+              "code": "rp-public-aliases-test-$RUN_ID"
+            },
+            ", the Worker ",
+            {
+              "code": "$WORKER_NAME"
+            },
+            " and its workers.dev route. It creates no custom domain, DNS record or Access policy. The module keeps its state in ",
+            {
+              "code": "infra/cloudflare/terraform-public"
+            },
+            "; keep that file, because teardown needs it."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-5-database-schema",
+      "title": "Cloudflare 5. Apply the database schema",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "node scripts/d1-schema.mjs --account \"$CF_ACCOUNT_ID\" --database \"$(tofu -chdir=infra/cloudflare/terraform-public output -raw public_d1_database_id)\" --live",
+          "caption": "On your machine, in your canon folder"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "This creates the ",
+            {
+              "code": "alias"
+            },
+            " and ",
+            {
+              "code": "alias_history"
+            },
+            " tables. Every statement is ",
+            {
+              "code": "CREATE ... IF NOT EXISTS"
+            },
+            ", so a second run changes nothing."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-6-configure-the-target",
+      "title": "Cloudflare 6. Configure the target",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "mkdir -p dist\ncat > dist/targets.json <<EOF\n{\n  \"schema\": \"publication-targets/v1\",\n  \"targets\": [\n    {\n      \"name\": \"cf-public\",\n      \"kind\": \"cloudflare\",\n      \"accessMode\": \"public\",\n      \"targetId\": \"$(tofu -chdir=infra/cloudflare/terraform-public output -raw public_target_id)\",\n      \"endpoint\": \"https://$WORKER_NAME.$CF_SUBDOMAIN.workers.dev\",\n      \"credentialEnv\": \"RP_CF_PUBLIC\",\n      \"costCeilingUsdPerMonth\": 5,\n      \"ledgerDir\": \"cf-public-ledger\"\n    }\n  ]\n}\nEOF\nnode -e \"JSON.parse(require('fs').readFileSync('dist/targets.json'))\" && echo targets-ok",
+          "caption": "On your machine, in your canon folder"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "targets-ok",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "The target file holds no secret. ",
+            {
+              "code": "credentialEnv"
+            },
+            " names the variable that holds the signing key at publish time. ",
+            {
+              "code": "costCeilingUsdPerMonth"
+            },
+            " is the monthly spend at which the publisher refuses an upload."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-7-publish",
+      "title": "Cloudflare 7. Publish and point an alias",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": [
+            "The publisher accepts only a packet whose report declares ",
+            {
+              "code": "\"publication\": { \"classification\": \"public\", \"dataOrigin\": \"synthetic\" }"
+            },
+            ". A target accepts real data only when its entry sets ",
+            {
+              "code": "\"allowProductionData\": true"
+            },
+            ". Publishing in public is permanent in practice: anyone who fetched a packet can keep it."
+          ]
+        },
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "node -e 'const r=JSON.parse(require(\"fs\").readFileSync(\"report.json\"));r.publication={classification:\"public\",dataOrigin:\"synthetic\"};require(\"fs\").writeFileSync(\"dist/public-report.json\",JSON.stringify(r,null,2))'\nnode src/cli.mjs build dist/public-report.json --out dist/public-packet >/dev/null\nexport RP_CF_PUBLIC=\"$(cat \"$HOME/.config/canon/keys/$WORKER_NAME.key\")\"\nnode src/cli.mjs publish dist/public-packet --target cf-public --targets dist/targets.json --grant upload\nCONTENT_ID=$(node -p \"require('./dist/public-packet/manifest.json').contentId\")\nnode src/cli.mjs promote --target cf-public --targets dist/targets.json --alias first-brief --content-id \"$CONTENT_ID\" --expect-generation 0 --grant promote",
+          "caption": "On your machine, in your canon folder"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            {
+              "code": "report.json"
+            },
+            " is the brief from the ",
+            {
+              "ref": {
+                "page": "guide-quick-start",
+                "text": "Quick start"
+              }
+            },
+            ". Uploads and alias moves are separate grants: ",
+            {
+              "code": "--grant upload"
+            },
+            " and ",
+            {
+              "code": "--grant promote"
+            },
+            "."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-8-read-it-back",
+      "title": "Cloudflare 8. Read it back",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "curl -sS -o /dev/null -w '%{http_code}\\n' \"https://$WORKER_NAME.$CF_SUBDOMAIN.workers.dev/a/first-brief/report.md\"\ncurl -fsSL \"https://$WORKER_NAME.$CF_SUBDOMAIN.workers.dev/a/first-brief/report.md\" | head -1",
+          "caption": "On your machine, in your canon folder"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "307",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "The alias answers with a 307 redirect that is never cached, to the immutable ",
+            {
+              "code": "/p/sha256-<hex>/report.md"
+            },
+            ". The human page is at ",
+            {
+              "code": "/a/first-brief/"
+            },
+            "."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cloudflare-9-teardown",
+      "title": "Cloudflare 9. Tear it down",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": [
+            "Use a deploy token with the step 2 permissions. First empty the bucket in the dashboard: R2, ",
+            {
+              "code": "rp-public-test-$RUN_ID"
+            },
+            ", select all, Delete. Canon has no delete command. Deleting does not recall copies that readers already fetched."
+          ]
+        },
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "tofu -chdir=infra/cloudflare/terraform-public destroy -input=false -auto-approve -var-file=test.tfvars\nnode scripts/cf-absence.mjs --account \"$CF_ACCOUNT_ID\" --worker \"$WORKER_NAME\" --bucket \"rp-public-test-$RUN_ID\" --database \"rp-public-aliases-test-$RUN_ID\" --endpoint \"https://$WORKER_NAME.$CF_SUBDOMAIN.workers.dev\" --live\nrm \"$HOME/.config/canon/keys/$WORKER_NAME.key\"",
+          "caption": "On your machine, in your canon folder"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "Destroy complete! Resources: 4 destroyed.",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            {
+              "code": "cf-absence"
+            },
+            " lists the whole account, every page, and exits 0 only when the Worker, bucket and database are gone and the endpoint answers 404. Then revoke the deploy token in the dashboard."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vps-1-prerequisites",
+      "title": "VPS 1. Prerequisites",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "A Linux host that you control, with Node.js 22 or later, Git, curl, ps and lsof. The service uses ps and lsof to check its own process and port.",
+            "Tailscale on the host and on every machine that reads from it. Canon binds the host's Tailscale address, or a private LAN address with --host. It refuses public, wildcard and link-local addresses.",
+            "SSH access from your machine to the host, to copy packets."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "Set ",
+            {
+              "code": "VPS_HOST"
+            },
+            " on your machine to the host's SSH name. On the host, read the two Tailscale values the server checks:"
+          ]
+        },
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "node --version\ntailscale ip -4\ntailscale status --json | node -p \"JSON.parse(require('fs').readFileSync(0)).Self.DNSName.replace(/\\.$/, '')\"",
+          "caption": "On the VPS"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "Set ",
+            {
+              "code": "TS_IP"
+            },
+            " and ",
+            {
+              "code": "TS_NAME"
+            },
+            " on the host, and ",
+            {
+              "code": "TS_NAME"
+            },
+            " on your machine, to the last two lines."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vps-2-install",
+      "title": "VPS 2. Install",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "git clone https://github.com/oncanon/canon.git\nmkdir -p canon/dist\nnode canon/src/cli.mjs --version",
+          "caption": "On the VPS, in your home folder"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "Canon has no runtime dependencies, so there is nothing to install with npm. Run every later host command in the ",
+            {
+              "code": "canon"
+            },
+            " folder."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vps-3-copy-a-packet",
+      "title": "VPS 3. Copy a packet to the host",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": [
+            "Canon has no remote publish command for a VPS. Build and verify the packet on your machine (",
+            {
+              "ref": {
+                "page": "guide-quick-start",
+                "text": "Quick start"
+              }
+            },
+            ", steps 1 and 2), then copy its deterministic archive."
+          ]
+        },
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "node src/cli.mjs archive dist/packet --out dist/packet.tar\nscp dist/packet.tar \"$VPS_HOST\":canon/dist/packet.tar",
+          "caption": "On your machine, in your canon folder"
+        }
+      ]
+    },
+    {
+      "id": "vps-4-publish-on-the-host",
+      "title": "VPS 4. Publish on the host",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "rm -rf dist/incoming && mkdir -p dist/incoming && tar -xf dist/packet.tar -C dist/incoming\nnode src/cli.mjs publish dist/incoming --root dist/review-store\nCONTENT_ID=$(node -p \"require('./dist/incoming/manifest.json').contentId\")\nnode src/cli.mjs alias set first-brief \"$CONTENT_ID\" --root dist/review-store --expect-generation 0",
+          "caption": "On the VPS, in the canon folder"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            {
+              "code": "publish"
+            },
+            " verifies the packet again before it stores it. Keep the store and the service state under ",
+            {
+              "code": "dist/"
+            },
+            ": git ignores that folder, and the service refuses to clean paths that git tracks."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vps-5-run-the-service",
+      "title": "VPS 5. Run the service on the tailnet",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "node src/cli.mjs service start --root dist/review-store --state-dir dist/service --port 8791 --tailscale --expect-tailscale-address \"$TS_IP\" --expect-tailscale-name \"$TS_NAME\"\nnode src/cli.mjs service status --state-dir dist/service",
+          "caption": "On the VPS, in the canon folder"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "\"state\": \"running\"",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            "The server answers only requests whose Host header is the bound address or the Tailscale name, with the port. It serves HTTP, not HTTPS. The service is a detached process: it does not start again after a reboot. Run ",
+            {
+              "code": "service start"
+            },
+            " again after the host restarts."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vps-6-read-it-back",
+      "title": "VPS 6. Read it back",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "curl -sS -o /dev/null -w '%{http_code}\\n' \"http://$TS_NAME:8791/a/first-brief/report.md\"\ncurl -fsSL \"http://$TS_NAME:8791/a/first-brief/report.md\" | head -1",
+          "caption": "On your machine, on the tailnet"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "307",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        }
+      ]
+    },
+    {
+      "id": "vps-7-teardown",
+      "title": "VPS 7. Tear it down",
+      "blocks": [
+        {
+          "type": "code",
+          "language": "shell",
+          "source": "node src/cli.mjs service stop --state-dir dist/service\ncd .. && rm -rf canon",
+          "caption": "On the VPS, in the canon folder"
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "source": "\"state\": \"stopped\"",
+          "caption": "Expected output (the check compares each line with the test-run log)"
+        },
+        {
+          "type": "paragraph",
+          "text": [
+            {
+              "code": "service clean"
+            },
+            " is not a teardown: it removes only stale service state and leftover staging folders. Removing the folder removes the store."
+          ]
+        }
+      ]
+    }
+  ]
+}

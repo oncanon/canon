@@ -2,7 +2,8 @@
   "schema": "doc-set/v1",
   "pages": [
     { "id": "guide-install", "path": "/guide/install/", "source": "guide-install.doc.json" },
-    { "id": "guide-quick-start", "path": "/guide/quick-start/", "source": "guide-quick-start.doc.json" }
+    { "id": "guide-quick-start", "path": "/guide/quick-start/", "source": "guide-quick-start.doc.json" },
+    { "id": "guide-self-hosting", "path": "/guide/self-hosting/", "source": "guide-self-hosting.doc.json" }
   ],
   "external": [
     { "id": "cli", "path": "/cli/", "anchors": [] },
