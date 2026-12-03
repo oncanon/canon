@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "astro dev",
-    "build": "node scripts/check-cli.mjs && node scripts/check-examples.mjs && node scripts/sync-tokens.mjs --check && CANON_DOCS_STAGE=anchors astro build --outDir .canon/anchors-pass && node scripts/canon-docs.mjs input --from .canon/anchors-pass && node scripts/canon-docs.mjs build && astro build && node scripts/canon-docs.mjs publish --dist dist && node scripts/agent-text.mjs --source canon && npx pagefind --site dist --exclude-selectors .doc-eyebrow && node scripts/canon-docs.mjs check --dist dist && node scripts/check-install-feed.mjs --dist dist",
+    "build": "node scripts/check-cli.mjs && node scripts/check-examples.mjs && node scripts/sync-tokens.mjs --check && CANON_DOCS_STAGE=anchors astro build --outDir .canon/anchors-pass && node scripts/canon-docs.mjs input --from .canon/anchors-pass && node scripts/canon-docs.mjs build && astro build && node scripts/canon-docs.mjs publish --dist dist && node scripts/agent-text.mjs --source canon && npx pagefind --site dist --exclude-selectors .doc-eyebrow && node scripts/canon-docs.mjs check --dist dist && node scripts/check-guide-runs.mjs --dist dist && node scripts/check-install-feed.mjs --dist dist",
     "preview": "astro preview",
     "astro": "astro",
     "gen:cli": "node scripts/gen-cli.mjs",

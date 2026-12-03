@@ -29,7 +29,7 @@ const CONFIG = {
   name: "Canon",
   origin: "https://oncanon.dev",
   // Reading order for llms.txt / llms-full.txt; pages not listed go last, by path.
-  order: ["/", "/guide/", "/guide/install/", "/guide/quick-start/", "/schemas/", "/cli/", "/canon-app/", "/open-source/"],
+  order: ["/", "/guide/", "/guide/install/", "/guide/quick-start/", "/guide/self-hosting/", "/schemas/", "/cli/", "/canon-app/", "/open-source/"],
   sections: { "/canon-app/": "Optional", "/open-source/": "Optional" },
   intro:
     "Canon is offline-first tooling that runs on Node.js 22 or newer and is going public as open source. These are its docs; the whole set is also available as one Markdown file at https://oncanon.dev/llms-full.txt.",
